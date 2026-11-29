@@ -168,7 +168,10 @@ def test_waterfall_colorbar_has_independent_drag_handles_and_auto_reset():
     assert "colorRanges:[null,null]" in html
     assert "function colorbarHit" in html
     assert "function updateColorDrag" in html
-    assert "app.colorDrag={pol,handle:hit.handle" in html
+    assert "app.colorFocus={pol,handle:hit.handle}" in html
+    assert "app.colorDrag={...hit,pol,id:e.pointerId" in html
+    assert "adjustColorLimit(pol,drag.handle," in html
+    assert "adjustColorLimit(focus.pol,focus.handle," in html
     assert "params.vmin=job.colorRanges[pol][0]" in html
     assert "params.vmax=job.colorRanges[pol][1]" in html
     assert "X-Auto-Color-Low" in html

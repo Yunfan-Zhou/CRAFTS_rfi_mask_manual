@@ -100,10 +100,10 @@ python crafts_tod_visual_mask.py 2 --input-dir /path/to/stripe \
 
 ## Controls
 
-The native browser UI (1.5) supports record and channel guide lines, vertical
+The native browser UI (1.14.0) supports record and channel guide lines, vertical
 full-band time profiles, per-beam and per-file timers, and selectable save
-directories. Use `D/T/C/W` for frequency, time, box, and delete, `Q` for undo,
-and `[/]` for adjacent beams. See the [browser guide](docs/USER_GUIDE_CN.md).
+directories. Use `F/T/C` for frequency, time, and box masks, `W` to inspect spectra, and `E` to select a region.
+Press `D` to delete the selected region or enter drag-to-delete mode. Use `Q` to undo and `[/]` for adjacent beams. See the [browser guide](docs/USER_GUIDE_CN.md).
 
 The following shortcuts apply to the Matplotlib interface:
 
@@ -175,6 +175,12 @@ python -m pytest -q test_crafts_tod_mask.py
 ```
 
 ## Update Log
+
+### 2026-11-29 — Native web UI 1.14.0
+
+- Move a selected region by channel or record. Removing an inherited region in a single beam exempts only that beam. The group JSON retains these exceptions, and per-beam exports and the masked mean preview honor them.
+- Select either waterfall color limit by clicking its arrow or endpoint value. Use the up and down keys to adjust it, including when the two polarization scales are linked.
+- Inspected spectra fit the selected frequency band. Display settings include single-beam Y limits. The header can show the observation ID from an optional `--idrift-catalog` CSV. Progress indicators cover loading and saving. Press Enter or S to confirm a save.
 
 ### 2026-11-24 — Native web UI 1.11.0
 
