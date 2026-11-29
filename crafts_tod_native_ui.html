@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="application-version" content="manual-rfi-ui-1.11.0">
+<meta name="application-version" content="manual-rfi-ui-1.14.0">
 <title>CRAFTS Manual RFI Mask</title>
 <style>
 :root {
@@ -223,16 +223,19 @@ body.sidebar-collapsed #toggleSidebar { border-color: #425d76; color: #bcd9ed; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); max-width: calc(100vw - 24px); background: #192536; border: 1px solid #44617f; border-radius: 7px; padding: 8px 13px; z-index: 30; box-shadow: 0 8px 30px #0008; }
 .toast.error { border-color: #b54a5f; color: #ff9db0; }
-.modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: #05080dbb; padding: 20px; }
-.save-dialog { width: min(620px, 94vw); max-height: 88vh; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 12px; padding: 18px; background: #121a24; border: 1px solid #3b526c; border-radius: 10px; box-shadow: 0 20px 70px #000b; }
+.modal-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: #05080dbb; padding: 20px; }
+.save-dialog { width: min(620px, 100%); max-height: min(88dvh, 100%); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; padding: 18px; background: #121a24; border: 1px solid #3b526c; border-radius: 10px; box-shadow: 0 20px 70px #000b; }
 .save-dialog h2 { font-size: 18px; margin: 0; }
-.save-dialog p { margin: 0; color: var(--muted); }
-.save-table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
+.save-dialog p { margin: 0 0 12px; color: var(--muted); overflow-wrap: anywhere; }
+.save-details { overflow: auto; min-height: 0; }
+.save-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 7px; }
 .save-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .save-table th, .save-table td { padding: 6px 9px; border-bottom: 1px solid var(--line); text-align: right; }
 .save-table th:first-child, .save-table td:first-child { text-align: left; }
 .save-table tr:last-child td { border-bottom: 0; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+#saveProgress {margin-right:auto;align-self:center}
+progress {width:min(120px,18vw);accent-color:#50c89a}
+.dialog-actions { display: flex;flex-wrap:wrap; justify-content: flex-end; gap: 8px; }
 @media (max-width: 1100px) {
   .brand { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
   .toolbar-row { gap: 6px 8px; }
@@ -330,7 +333,8 @@ body.sidebar-collapsed #toggleSidebar { border-color: #425d76; color: #bcd9ed; }
           <button data-mode="frequency" class="active">频率</button>
           <button data-mode="time">时间</button>
           <button data-mode="box">矩形</button>
-          <button data-mode="delete">删除</button>
+          <button data-mode="select" title="点选人工区域，方向键移动，Esc 删除；重复点击切换重叠区域">选中</button>
+          <button data-mode="delete" title="拖框删除相交的标记"><span>框删</span></button>
           <button data-mode="pan">平移</button>
         </div>
         <div class="control-group" aria-label="频谱抽取">
@@ -360,6 +364,7 @@ body.sidebar-collapsed #toggleSidebar { border-color: #425d76; color: #bcd9ed; }
             <div class="display-row">
               <span class="display-label">瀑布图色阶</span>
               <button id="contrast">对比度 1/4</button>
+              <label><input type="checkbox" id="linkColors">两偏振共用色阶</label>
               <button id="colorAuto" title="清除 Pol0/Pol1 手动色标范围">色标自动</button>
               <p class="display-note">1/4 至 4/4 分别使用 P0.5–P99.5、P1–P99、P2–P98、P5–P95。拖动右侧色标箭头可单独设置上下限。</p>
             </div>
@@ -383,6 +388,7 @@ body.sidebar-collapsed #toggleSidebar { border-color: #425d76; color: #bcd9ed; }
                 <option value="robust">抗RFI</option>
                 <option value="percentile">99%数据</option>
                 <option value="full">完整范围</option>
+                <option value="beam">当前 beam 完整范围</option>
               </select>
             </div>
             <div class="display-row">
@@ -421,12 +427,12 @@ body.sidebar-collapsed #toggleSidebar { border-color: #425d76; color: #bcd9ed; }
         <div class="plot">
           <canvas id="pol0" aria-label="Pol 0 时频瀑布图" tabindex="0"></canvas>
           <div id="plotTitle0" class="plot-title">Pol 0 · 19-beam Mean</div>
-          <div class="loading-cover" id="cover0"><div><div class="spinner"></div><span>载入数据…</span></div></div>
+          <div class="loading-cover" id="cover0"><div><progress aria-label="载入进度"></progress><br><span>载入数据…</span></div></div>
         </div>
         <div class="plot">
           <canvas id="pol1" aria-label="Pol 1 时频瀑布图" tabindex="0"></canvas>
           <div id="plotTitle1" class="plot-title">Pol 1 · 19-beam Mean</div>
-          <div class="loading-cover" id="cover1"><div><div class="spinner"></div><span>载入数据…</span></div></div>
+          <div class="loading-cover" id="cover1"><div><progress aria-label="载入进度"></progress><br><span>载入数据…</span></div></div>
         </div>
       </div>
       <div class="spectrum">
@@ -462,16 +468,19 @@ body.sidebar-collapsed #toggleSidebar { border-color: #425d76; color: #bcd9ed; }
 <div id="saveConfirm" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="saveTitle" hidden>
   <div class="save-dialog">
     <h2 id="saveTitle">确认保存 manual mask</h2>
-    <p id="saveExplanation"></p>
-    <div class="save-table-wrap">
-      <table class="save-table">
-        <thead><tr><th>编辑层</th><th>Pol0</th><th>Pol1</th><th>合计</th><th>文件质量</th></tr></thead>
-        <tbody id="saveRows"></tbody>
-      </table>
+    <div class="save-details">
+      <p id="saveExplanation"></p>
+      <div class="save-table-wrap">
+        <table class="save-table">
+          <thead><tr><th>编辑层</th><th>Pol0</th><th>Pol1</th><th>合计</th><th>文件质量</th></tr></thead>
+          <tbody id="saveRows"></tbody>
+        </table>
+      </div>
     </div>
     <div class="dialog-actions">
+      <label id="saveProgress" hidden><progress aria-label="保存进度"></progress> <span></span></label>
       <button id="cancelSave">取消</button>
-      <button id="confirmSave" class="primary">确认并保存</button>
+      <button id="confirmSave" class="primary" aria-keyshortcuts="Enter S">确认并保存 (Enter / S)</button>
     </div>
   </div>
 </div>
@@ -480,7 +489,7 @@ body.sidebar-collapsed #toggleSidebar { border-color: #425d76; color: #bcd9ed; }
 'use strict';
 const $=s=>document.querySelector(s), canvases=[$('#pol0'),$('#pol1')], PAD={l:62,t:23,b:27};
 const IMAGE_SCALES=[.5,.75,1,1.25,1.5,2,3,4];
-const SPECTRUM_Y_LABELS={strong:'强抗RFI',robust:'抗RFI',percentile:'99%数据',full:'完整范围'};
+const SPECTRUM_Y_LABELS={strong:'强抗RFI',robust:'抗RFI',percentile:'99%数据',full:'完整范围',beam:'当前 beam 完整范围'};
 for(let beam=1;beam<=19;beam++){const option=document.createElement('option');option.value=`M${String(beam).padStart(2,'0')}`;option.textContent=option.value;$('#beamSelect').appendChild(option)}
 function toast(msg,error=false){const d=document.createElement('div');d.className='toast'+(error?' error':'');d.textContent=msg;document.body.appendChild(d);setTimeout(()=>d.remove(),3200)}
 function nice(v,n=3){return Number(v).toFixed(n)}
@@ -489,22 +498,132 @@ function profileWidth(cssWidth){
   if(!$('#profileOn').checked)return 0;
   return Math.min(Number($('#profileWidth').value),Math.max(0,Math.floor((cssWidth-PAD.l-134)*.55)));
 }
-function rightPadding(c){const width=profileWidth(c.clientWidth);return width?134+width:74}
+function rightPadding(c){const width=profileWidth(c.clientWidth);return width?134+width:86}
 function plotRect(c){const {w,h,dpr}=fitCanvas(c);return{x:PAD.l*dpr,y:PAD.t*dpr,w:w-(PAD.l+rightPadding(c))*dpr,h:h-(PAD.t+PAD.b)*dpr,dpr}}
-function dataAt(c,event){const r=c.getBoundingClientRect(),p=plotRect(c),sx=c.width/r.width,sy=c.height/r.height,x=(event.clientX-r.left)*sx,y=(event.clientY-r.top)*sy;return{f:app.view.f0+(x-p.x)/p.w*(app.view.f1-app.view.f0),t:app.view.t1-(y-p.y)/p.h*(app.view.t1-app.view.t0),inside:x>=p.x&&x<=p.x+p.w&&y>=p.y&&y<=p.y+p.h,x,y}}
+function dataAt(c,event){const r=c.getBoundingClientRect(),p=plotRect(c),sx=c.width/r.width,sy=c.height/r.height,x=(event.clientX-r.left)*sx,y=(event.clientY-r.top)*sy;const view=c===spectrumCanvas?spectrumView():app.view;return{f:view.f0+(x-p.x)/p.w*(view.f1-view.f0),t:app.view.t1-(y-p.y)/p.h*(app.view.t1-app.view.t0),inside:x>=p.x&&x<=p.x+p.w&&y>=p.y&&y<=p.y+p.h,x,y}}
 function xy(c,f,t){const p=plotRect(c);return{x:p.x+(f-app.view.f0)/(app.view.f1-app.view.f0)*p.w,y:p.y+(app.view.t1-t)/(app.view.t1-app.view.t0)*p.h}}
 function drawAxes(c,ctx,p,pol){ctx.strokeStyle='#304257';ctx.lineWidth=p.dpr;ctx.strokeRect(p.x,p.y,p.w,p.h);ctx.font=`${11*p.dpr}px system-ui`;ctx.fillStyle='#90a4b9';ctx.textAlign='center';ctx.textBaseline='top';for(let i=0;i<=5;i++){const x=p.x+p.w*i/5,f=app.view.f0+(app.view.f1-app.view.f0)*i/5;ctx.beginPath();ctx.moveTo(x,p.y+p.h);ctx.lineTo(x,p.y+p.h+4*p.dpr);ctx.stroke();ctx.fillText(nice(f,1),x,p.y+p.h+6*p.dpr)}ctx.textAlign='right';ctx.textBaseline='middle';for(let i=0;i<=4;i++){const y=p.y+p.h*i/4,t=app.view.t1-(app.view.t1-app.view.t0)*i/4;ctx.fillText(String(Math.round(t)),p.x-7*p.dpr,y)}ctx.save();ctx.translate(14*p.dpr,p.y+p.h/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText('Record',0,0);ctx.restore();if(pol===1){ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText('Frequency (MHz)',p.x+p.w/2,c.height-1*p.dpr)}}
-function colorbarValues(pol){const base=app.autoLimits[pol],selected=app.colorRanges[pol]||app.limits[pol];return{base,selected}}
-function colorbarY(p,value,base){const span=base[1]-base[0]||1;return p.y+(base[1]-value)/span*p.h}
-function drawColorbar(ctx,p,pol){const x=p.x+p.w+13*p.dpr,w=12*p.dpr,g=ctx.createLinearGradient(0,p.y+p.h,0,p.y);g.addColorStop(0,'rgb(68,1,84)');g.addColorStop(.25,'rgb(59,82,139)');g.addColorStop(.5,'rgb(33,145,140)');g.addColorStop(.75,'rgb(92,200,99)');g.addColorStop(1,'rgb(253,231,37)');ctx.fillStyle=g;ctx.fillRect(x,p.y,w,p.h);ctx.strokeStyle='#536980';ctx.strokeRect(x,p.y,w,p.h);const {base,selected}=colorbarValues(pol),[lo,hi]=selected,mid=(lo+hi)/2;ctx.fillStyle='#91a3b7';ctx.font=`${10*p.dpr}px system-ui`;ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillText(nice(hi,3),x+w+5*p.dpr,p.y);ctx.fillText(nice(mid,3),x+w+5*p.dpr,p.y+p.h/2);ctx.fillText(nice(lo,3),x+w+5*p.dpr,p.y+p.h);ctx.textBaseline='top';ctx.fillText('K',x,p.y+3*p.dpr);for(const [value,color] of [[hi,'#fff2a8'],[lo,'#7edcff']]){const y=Math.max(p.y,Math.min(p.y+p.h,colorbarY(p,value,base)));ctx.beginPath();ctx.moveTo(x-2*p.dpr,y);ctx.lineTo(x-11*p.dpr,y-6*p.dpr);ctx.lineTo(x-11*p.dpr,y+6*p.dpr);ctx.closePath();ctx.fillStyle=color;ctx.fill();ctx.strokeStyle='#071018';ctx.lineWidth=p.dpr;ctx.stroke()}}
-function colorbarHit(c,event,pol){const r=c.getBoundingClientRect(),p=plotRect(c),sx=c.width/r.width,sy=c.height/r.height,x=(event.clientX-r.left)*sx,y=(event.clientY-r.top)*sy,barX=p.x+p.w+13*p.dpr,barW=12*p.dpr;if(x<barX-15*p.dpr||x>barX+barW+3*p.dpr||y<p.y-8*p.dpr||y>p.y+p.h+8*p.dpr)return null;const {base,selected}=colorbarValues(pol),loY=colorbarY(p,selected[0],base),hiY=colorbarY(p,selected[1],base);return{handle:Math.abs(y-loY)<Math.abs(y-hiY)?'lo':'hi',base:[...base]}}
-function activeManualLayers(pol){const layers=[app.state.document.polarizations[pol]];if(app.state.view_mode==='single'){const specific=app.state.document.beam_polarizations?.[app.state.selected_beam]?.[pol];if(specific)layers.push(specific)}return layers}
-function drawReference(ctx,p,showLabel=true){const f=app.referenceFrequency;if(f===null||f<app.view.f0||f>app.view.f1)return;const x=p.x+(f-app.view.f0)/(app.view.f1-app.view.f0)*p.w;ctx.save();ctx.beginPath();ctx.strokeStyle='#ff334f';ctx.lineWidth=1.4*p.dpr;ctx.setLineDash([6*p.dpr,4*p.dpr]);ctx.moveTo(x,p.y);ctx.lineTo(x,p.y+p.h);ctx.stroke();ctx.setLineDash([]);if(showLabel){const label=`${nice(f,4)} MHz`,labelX=Math.min(x+5*p.dpr,p.x+p.w-88*p.dpr);ctx.font=`${11*p.dpr}px system-ui`;ctx.textAlign='left';ctx.textBaseline='top';ctx.fillStyle='#ff334f';ctx.fillRect(labelX-3*p.dpr,p.y+4*p.dpr,87*p.dpr,17*p.dpr);ctx.fillStyle='#fff';ctx.fillText(label,labelX,p.y+6*p.dpr)}ctx.restore()}
+function colorbarValues(pol){
+  const automatic=$('#linkColors').checked
+    ?[Math.min(...app.autoLimits.map(r=>r[0])),Math.max(...app.autoLimits.map(r=>r[1]))]
+    :app.autoLimits[pol];
+  const selected=app.colorRanges[pol]||app.limits[pol];
+  const base=[Math.min(automatic[0],selected[0]),Math.max(automatic[1],selected[1])];
+  return {base,selected,step:(automatic[1]-automatic[0])/200};
+}
+function colorbarLayout(p,pol){
+  const {base,selected}=colorbarValues(pol),d=p.dpr,x=p.x+p.w+13*d,w=12*d;
+  const y=value=>p.y+(base[1]-value)/(base[1]-base[0]||1)*p.h;
+  return {x,w,base,selected,hiY:y(selected[1]),loY:y(selected[0]),labelX:x+w+15*d};
+}
+function drawColorbar(ctx,p,pol){
+  const {x,w,selected,hiY,loY,labelX}=colorbarLayout(p,pol),d=p.dpr,[lo,hi]=selected;
+  const gradient=ctx.createLinearGradient(0,p.y+p.h,0,p.y);
+  for(const [at,color] of [[0,'#440154'],[.25,'#3b528b'],[.5,'#21918c'],[.75,'#5ec962'],[1,'#fde725']])gradient.addColorStop(at,color);
+  ctx.fillStyle=gradient;ctx.fillRect(x,p.y,w,p.h);
+  ctx.strokeStyle='#536980';ctx.lineWidth=d;ctx.strokeRect(x,p.y,w,p.h);
+  ctx.font=`${10*d}px system-ui`;ctx.textAlign='left';ctx.textBaseline='middle';
+  ctx.fillStyle='#91a3b7';
+  ctx.fillText(nice((lo+hi)/2,3),labelX,p.y+p.h/2);
+  ctx.textBaseline='top';ctx.fillText('K',x,p.y+3*d);ctx.textBaseline='middle';
+  for(const [handle,value,y,tip,side,color] of [
+    ['hi',hi,hiY,x-d,-1,'#fff2a8'],['lo',lo,loY,x+w+d,1,'#7edcff']
+  ]){
+    const active=app.colorFocus?.pol===pol&&app.colorFocus.handle===handle;
+    ctx.fillStyle=active?color:'#91a3b7';ctx.fillText(nice(value,3),labelX,handle==='hi'?p.y:p.y+p.h);
+    ctx.beginPath();ctx.moveTo(tip,y);ctx.lineTo(tip+side*10*d,y-6*d);ctx.lineTo(tip+side*10*d,y+6*d);ctx.closePath();
+    ctx.fillStyle=color;ctx.fill();ctx.strokeStyle=active?'#fff':'#071018';ctx.lineWidth=(active?2:1)*d;ctx.stroke();
+  }
+}
+function colorbarHit(c,event,pol){
+  const p=plotRect(c),r=c.getBoundingClientRect(),d=p.dpr;
+  const px=(event.clientX-r.left)*c.width/r.width,py=(event.clientY-r.top)*c.height/r.height;
+  const {x,w,base,hiY,loY,labelX}=colorbarLayout(p,pol);
+  if(py<p.y-10*d||py>p.y+p.h+10*d)return null;
+  // The arrows have separate horizontal hit areas, even at the same screen row.
+  let handle;
+  if(px>=labelX-2*d&&px<labelX+45*d){
+    if(Math.abs(py-p.y)<=10*d)handle='hi';
+    else if(Math.abs(py-p.y-p.h)<=10*d)handle='lo';
+  }else if(px>=x-13*d&&px<x&&Math.abs(py-hiY)<=10*d)handle='hi';
+  else if(px>x+w&&px<labelX-2*d&&Math.abs(py-loY)<=10*d)handle='lo';
+  else if(px>=x&&px<=x+w)handle=Math.abs(py-loY)<Math.abs(py-hiY)?'lo':'hi';
+  return handle?{handle,base}:null;
+}
+const regionFields=['frequency_ranges_mhz','time_ranges_records','boxes'];
+let selectedRegion=null, editingSelection=false;
+function visibleRegions(pol){
+  const s=app.state,doc=s.document,beam=s.view_mode==='single'?s.selected_beam:null;
+  const refs=[];
+  function add(scope,layer){
+    if(!layer)return;
+    for(const kind of regionFields)layer[kind].forEach((geometry,index)=>refs.push({scope,pol,kind,index,geometry}));
+  }
+  add('common',doc.polarizations[pol]);
+  (doc.shared_regions||[]).forEach(({pol:rp,kind,geometry,excluded_beams},index)=>{
+    if(rp===pol&&!excluded_beams.includes(beam))refs.push({scope:'shared',pol,kind,index,geometry});
+  });
+  if(beam)add('private',doc.beam_polarizations[beam]?.[pol]);
+  return refs;
+}
+function regionBounds(r){
+  const g=r.geometry;
+  return {f:r.kind==='boxes'?g.frequency_mhz:r.kind===regionFields[0]?g:app.state.frequency_range,
+          t:r.kind==='boxes'?g.records:r.kind===regionFields[1]?g:[0,app.state.shape[0]]};
+}
+function sameRegion(a,b){return a&&b&&a.pol===b.pol&&a.scope===b.scope&&a.index===b.index&&a.kind===b.kind}
+function syncDeleteButton(){
+  const button=$('[data-mode="delete"]'),selected=app.mode==='select'&&Boolean(selectedRegion);
+  button.querySelector('span').textContent=selected?'删除选区':'框删';
+  button.querySelector('kbd').textContent=selected?'D / Esc':'D';
+  button.title=selected?'删除高亮区域（D / Esc / Delete / Backspace），Q 撤销':'拖框删除相交的标记（D）';
+  button.setAttribute('aria-keyshortcuts',selected?'D Escape Delete Backspace':'D');
+  button.disabled=editingSelection||app.scopePending||!app.state?.ready||app.state.busy;
+}
+function selectRegion(ref){
+  selectedRegion=ref;
+  syncDeleteButton();
+  if(app.mode==='select'){
+    let hint='选中 · 点击人工标记；重叠处重复点击切换';
+    if(ref){
+      const s=app.state,excluded=s.document.shared_regions?.[ref.index]?.excluded_beams;
+      const origin=ref.scope==='private'?'专属':ref.scope==='common'?'全部 beam 公共':'公共，已排除 '+excluded.join('、');
+      hint='已选 Pol '+ref.pol+' · '+origin+' ｜ '+(s.view_mode==='single'?'仅编辑 '+s.selected_beam:'编辑适用的全部 beam')+' · 方向键移动 · Esc 删除 · Q 撤销';
+    }
+    $('#modeHint').textContent=hint;
+  }
+  requestLocalDraw();
+}
+function pickRegion(c,pol,point){
+  if(!$('#showManual').checked){toast('请先开启「显示手动标记」');return}
+  const p=plotRect(c),tolF=3*p.dpr*(app.view.f1-app.view.f0)/p.w,tolT=3*p.dpr*(app.view.t1-app.view.t0)/p.h;
+  const hits=visibleRegions(pol).reverse().filter(r=>{
+    const {f,t}=regionBounds(r);
+    return point.f>=f[0]-tolF&&point.f<=f[1]+tolF&&point.t>=t[0]-tolT&&point.t<t[1]+tolT;
+  });
+  const last=hits.findIndex(r=>sameRegion(r,selectedRegion));
+  selectRegion(hits.length?hits[(last+1)%hits.length]:null);
+}
+async function editSelected(operation){
+  if(editingSelection||!selectedRegion||app.scopePending||!app.state.ready||app.state.busy)return;
+  const s=app.state,region=selectedRegion;
+  editingSelection=true;syncDeleteButton();
+  try{
+    const d=await action({action:'edit_selected',group:s.group.key,revision:s.revision,
+      beam:s.view_mode==='single'?s.selected_beam:null,both:$('#both').checked,region,operation});
+    if(app.mode==='select'&&!app.scopePending&&app.state.group.key===s.group.key&&
+       app.state.view_mode===s.view_mode&&app.state.selected_beam===s.selected_beam){
+      selectRegion(d.selection);
+    }
+  }catch{selectRegion(null)}
+  finally{editingSelection=false;syncDeleteButton()}
+}
+function drawReference(ctx,p,showLabel=true,view=app.view){const f=app.referenceFrequency;if(f===null||f<view.f0||f>view.f1)return;const x=p.x+(f-view.f0)/(view.f1-view.f0)*p.w;ctx.save();ctx.beginPath();ctx.strokeStyle='#ff334f';ctx.lineWidth=1.4*p.dpr;ctx.setLineDash([6*p.dpr,4*p.dpr]);ctx.moveTo(x,p.y);ctx.lineTo(x,p.y+p.h);ctx.stroke();ctx.setLineDash([]);if(showLabel){const label=`${nice(f,4)} MHz`,labelX=Math.min(x+5*p.dpr,p.x+p.w-88*p.dpr);ctx.font=`${11*p.dpr}px system-ui`;ctx.textAlign='left';ctx.textBaseline='top';ctx.fillStyle='#ff334f';ctx.fillRect(labelX-3*p.dpr,p.y+4*p.dpr,87*p.dpr,17*p.dpr);ctx.fillStyle='#fff';ctx.fillText(label,labelX,p.y+6*p.dpr)}ctx.restore()}
 function spectrumTick(v,step){const a=Math.abs(v);if(a>=10000||a>0&&a<.0001)return v.toExponential(2);const digits=Number.isFinite(step)&&step>0?Math.max(0,Math.min(5,-Math.floor(Math.log10(step)))):2;return v.toFixed(digits)}
 function quantile(sorted,q){if(sorted.length===1)return sorted[0];const position=(sorted.length-1)*q,index=Math.floor(position),fraction=position-index;return sorted[index]+(sorted[Math.min(index+1,sorted.length-1)]-sorted[index])*fraction}
 function spectrumYLimits(sorted,mode){let lo,hi;if(mode==='full'){lo=sorted[0];hi=sorted[sorted.length-1]}else if(mode==='percentile'){lo=quantile(sorted,.005);hi=quantile(sorted,.995)}else{const q1=quantile(sorted,.25),q3=quantile(sorted,.75),iqr=q3-q1,strong=mode==='strong',fence=strong?1.5:2.5,tail=strong?.02:.01;lo=Math.max(quantile(sorted,tail),q1-fence*iqr);hi=Math.min(quantile(sorted,1-tail),q3+fence*iqr)}if(!(hi>lo)){const centre=Number.isFinite(lo)?lo:0,span=Math.max(1,Math.abs(centre)*.05);return[centre-span,centre+span]}const margin=(hi-lo)*.08;return[lo-margin,hi+margin]}
-function drawSpectrumAxis(ctx,p,h,lo=null,hi=null){ctx.strokeStyle='#304257';ctx.lineWidth=p.dpr;ctx.strokeRect(p.x,p.y,p.w,p.h);ctx.font=`${11*p.dpr}px system-ui`;ctx.fillStyle='#91a3b7';ctx.textAlign='center';ctx.textBaseline='top';for(let i=0;i<=5;i++){const x=p.x+p.w*i/5,f=app.view.f0+(app.view.f1-app.view.f0)*i/5;ctx.beginPath();ctx.moveTo(x,p.y);ctx.lineTo(x,p.y+p.h);ctx.strokeStyle=i===0||i===5?'#304257':'#1b2837';ctx.stroke();ctx.fillText(nice(f,1),x,p.y+p.h+5*p.dpr)}if(lo!==null&&hi!==null){ctx.textAlign='right';ctx.textBaseline='middle';for(let i=0;i<=4;i++){const y=p.y+p.h*i/4,v=hi-(hi-lo)*i/4;ctx.fillText(spectrumTick(v,(hi-lo)/4),p.x-7*p.dpr,y)}ctx.save();ctx.translate(13*p.dpr,p.y+p.h/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText('Mean (K)',0,0);ctx.restore()}ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText('Frequency (MHz)',p.x+p.w/2,h-1*p.dpr)}
-const app={state:null,mode:'frequency',contrast:0,autoWidth:1,imageScaleIndex:2,spectrumYMode:'strong',view:null,drag:null,colorDrag:null,colorRanges:[null,null],autoLimits:[[0,1],[0,1]],renderSeq:0,spectrumRevision:-1,images:[null,null],imageViews:[null,null],imageKeys:[null,null],imageQuality:[null,null],limits:[[0,1],[0,1]],spectrumData:null,meanSpectrum:null,referenceFrequency:null,referenceRecord:null,profileDrag:null,profileLimits:null,dataEpoch:0,history:[],framePending:false,renderPending:false,renderRunning:false,renderTimer:null,settleTimer:null,renderQuality:'final',lastRenderStart:0,controllers:[],wheelActive:false,scopePending:false,scopeRequest:0,spectrumRequest:0,spectrumInFlight:false,spectrumPending:false,spectrumKey:null,sidebarUserChoice:false};
+function drawSpectrumAxis(ctx,p,h,lo=null,hi=null){const view=spectrumView();ctx.strokeStyle='#304257';ctx.lineWidth=p.dpr;ctx.strokeRect(p.x,p.y,p.w,p.h);ctx.font=`${11*p.dpr}px system-ui`;ctx.fillStyle='#91a3b7';ctx.textAlign='center';ctx.textBaseline='top';for(let i=0;i<=5;i++){const x=p.x+p.w*i/5,f=view.f0+(view.f1-view.f0)*i/5;ctx.beginPath();ctx.moveTo(x,p.y);ctx.lineTo(x,p.y+p.h);ctx.strokeStyle=i===0||i===5?'#304257':'#1b2837';ctx.stroke();ctx.fillText(nice(f,1),x,p.y+p.h+5*p.dpr)}if(lo!==null&&hi!==null){ctx.textAlign='right';ctx.textBaseline='middle';for(let i=0;i<=4;i++){const y=p.y+p.h*i/4,v=hi-(hi-lo)*i/4;ctx.fillText(spectrumTick(v,(hi-lo)/4),p.x-7*p.dpr,y)}ctx.save();ctx.translate(13*p.dpr,p.y+p.h/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText('Mean (K)',0,0);ctx.restore()}ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText('Frequency (MHz)',p.x+p.w/2,h-1*p.dpr)}
+const app={state:null,mode:'frequency',contrast:0,autoWidth:1,imageScaleIndex:2,spectrumYMode:'strong',view:null,drag:null,colorDrag:null,colorFocus:null,colorRanges:[null,null],autoLimits:[[0,1],[0,1]],renderSeq:0,spectrumRevision:-1,images:[null,null],imageViews:[null,null],imageKeys:[null,null],imageQuality:[null,null],limits:[[0,1],[0,1]],spectrumData:null,meanSpectrum:null,referenceFrequency:null,referenceRecord:null,profileDrag:null,profileLimits:null,dataEpoch:0,history:[],framePending:false,renderPending:false,renderRunning:false,renderTimer:null,settleTimer:null,renderQuality:'final',lastRenderStart:0,controllers:[],wheelActive:false,scopePending:false,scopeRequest:0,spectrumRequest:0,spectrumInFlight:false,spectrumPending:false,spectrumKey:null,sidebarUserChoice:false};
 
 function sameView(a,b){return Boolean(a&&b&&['f0','f1','t0','t1'].every(k=>Math.abs(a[k]-b[k])<1e-9))}
 function constrainView(view,state){
@@ -574,12 +693,18 @@ function invalidateImages(){
 function drawManual(c,ctx,p,pol){
   ctx.save();ctx.beginPath();ctx.rect(p.x,p.y,p.w,p.h);ctx.clip();
   ctx.fillStyle='#ff3d6670';ctx.strokeStyle='#ff7690';ctx.lineWidth=p.dpr;
-  const layers=$('#showManual').checked?activeManualLayers(pol):[];
-  for(const m of layers){
-    for(const[a,b]of m.frequency_ranges_mhz){const q0=xy(c,a,app.view.t0),q1=xy(c,b,app.view.t1);ctx.fillRect(q0.x,p.y,q1.x-q0.x,p.h)}
-    for(const[a,b]of m.time_ranges_records){const q0=xy(c,app.view.f0,a),q1=xy(c,app.view.f1,b);ctx.fillRect(p.x,q1.y,p.w,q0.y-q1.y)}
-    for(const box of m.boxes){const[a,b]=box.frequency_mhz,[u,v]=box.records,q0=xy(c,a,u),q1=xy(c,b,v);ctx.fillRect(q0.x,q1.y,q1.x-q0.x,q0.y-q1.y);ctx.strokeRect(q0.x,q1.y,q1.x-q0.x,q0.y-q1.y)}
+  let highlight=null;
+  for(const r of ($('#showManual').checked?visibleRegions(pol):[])){
+    const {f,t}=regionBounds(r),a=xy(c,f[0],t[1]),b=xy(c,f[1],t[0]);
+    const box=[a.x,a.y,Math.max(p.dpr,b.x-a.x),Math.max(p.dpr,b.y-a.y)];
+    ctx.fillRect(...box);
+    if(r.kind==='boxes'||r.scope==='shared'){
+      ctx.setLineDash(r.scope==='shared'?[5*p.dpr,3*p.dpr]:[]);ctx.strokeRect(...box);
+    }
+    if(sameRegion(r,selectedRegion))highlight=box;
   }
+  ctx.setLineDash([]);
+  if(highlight){ctx.save();ctx.strokeStyle='#fff39c';ctx.lineWidth=3*p.dpr;ctx.strokeRect(...highlight);ctx.restore()}
   if(extraction.source==='region'&&extraction.region){
     const r=extraction.region,origin=app.state.frequency_range[0],step=channelStep();
     const a=xy(c,origin+(r.left-.5)*step,r.stop),b=xy(c,origin+(r.right-.5)*step,r.first);
@@ -754,7 +879,7 @@ async function flushRenderQueue(){
   const job={key:currentImageKey(),view:{...app.view},quality,scale:quality==='preview'?Math.min(.75,IMAGE_SCALES[app.imageScaleIndex]):IMAGE_SCALES[app.imageScaleIndex],contrast:app.contrast,autoWidth:app.autoWidth,colorRanges:app.colorRanges.map(r=>r?[...r]:null),applyAuto:$('#applyAuto').checked,showAuto:$('#showAuto').checked,viewMode:app.state.view_mode,beam:app.state.selected_beam,controllers:[]};
   app.renderSeq++;app.controllers=job.controllers;updateViewStatus();
   try{await Promise.all([renderPanel(0,job),renderPanel(1,job)])}
-  finally{app.renderRunning=false;app.controllers=[];updateViewStatus();if(app.renderPending)renderAll({interactive:app.renderQuality==='preview'})}
+  finally{app.renderRunning=false;app.controllers=[];updateViewStatus();if($('#linkColors').checked&&!app.colorRanges[0]&&job.key===currentImageKey()&&app.imageKeys.every(k=>k===job.key))syncColors();else if(app.renderPending)renderAll({interactive:app.renderQuality==='preview'})}
 }
 function navigationChanged(final=false,keepGuide=false){
   if(!keepGuide)hoveredGuide=null;
@@ -817,7 +942,7 @@ async function fetchExtraction(){
   }
 }
 function selectSource(source){
-  extraction.source=source;
+  extraction.source=source;if(source!=='region')extraction.bandView=null;
   $('#overlayControl').hidden=source==='all';
   $('#extractBand').hidden=source!=='region'||!extraction.region;
   $('#clearExtract').hidden=source==='all';
@@ -825,11 +950,20 @@ function selectSource(source){
 }
 $('#clearExtract').onclick=()=>{extraction.region=null;app.referenceRecord=null;selectSource('all')};
 $('#overlayAll').onchange=()=>requestLocalDraw();
+function spectrumView(){
+  return extraction.bandView||app.view;
+}
+function fitSpectrumBand(left,right){
+  const [min,max]=app.state.frequency_range,step=channelStep();
+  extraction.bandView=left===0&&right===app.state.shape[1]?null:
+    {...app.view,f0:Math.max(min,min+(left-.5)*step),f1:Math.min(max,min+(right-.5)*step)};
+}
 function inspectRange(t0,t1,f0,f1,anchor=null){
   const first=recordAt(Math.min(t0,t1));
   const stop=Math.max(first+1,Math.min(app.state.shape[0],Math.ceil(Math.max(t0,t1))));
   const channel=f=>Math.max(0,Math.min(app.state.shape[1]-1,channelAt(f)));
   const left=channel(Math.min(f0,f1)),right=channel(Math.max(f0,f1))+1;
+  fitSpectrumBand(left,right);
   extraction.region={first,stop,left,right,boxLeft:left,boxRight:right,anchor};
   $('#extractBand').textContent='查看全频段';selectSource('region');
   $('#extractBand').hidden=left===0&&right===app.state.shape[1];
@@ -851,10 +985,12 @@ $('#extractBand').onclick=()=>{
   if(!r)return;
   const full=r.left!==0||r.right!==app.state.shape[1];
   [r.left,r.right]=full?[0,app.state.shape[1]]:[r.boxLeft,r.boxRight];
+  fitSpectrumBand(r.left,r.right);
   $('#extractBand').textContent=full?'返回选区频段':'查看全频段';
   refreshExtraction();requestLocalDraw();
 };
 function drawSpectrum(data){
+  const view=spectrumView();
   app.spectrumData=data;
   const c=$('#spectrum'),{ctx,w,h,dpr}=fitCanvas(c),p=plotRect(c);
   ctx.fillStyle='#090e14';ctx.fillRect(0,0,w,h);
@@ -896,13 +1032,13 @@ function drawSpectrum(data){
   if(active?.frequency?.length){series.push({f:active.frequency,v:active.pol0,color:'#57c7ff',reference:false},{f:active.frequency,v:active.pol1,color:'#ffb15b',reference:false})}
   const bins=Math.max(1,Math.floor(p.w/dpr)),cache=app.spectrumDrawCache;
   let prepared;
-  if(cache&&cache.data===data&&cache.reference===app.meanSpectrum&&cache.scope===scope&&cache.f0===app.view.f0&&cache.f1===app.view.f1&&cache.bins===bins&&cache.mode===app.spectrumYMode)prepared=cache;
+  if(cache&&cache.data===data&&cache.reference===app.meanSpectrum&&cache.scope===scope&&cache.f0===view.f0&&cache.f1===view.f1&&cache.bins===bins&&cache.mode===app.spectrumYMode)prepared=cache;
   else{
     let values=[];
-    for(const line of series)for(let i=0;i<line.f.length;i++){if(line.f[i]>=app.view.f0&&line.f[i]<=app.view.f1&&Number.isFinite(line.v?.[i]))values.push(line.v[i])}
+    for(const line of series.filter(l=>!(single&&app.spectrumYMode==='beam'&&l.reference)))for(let i=0;i<line.f.length;i++){if(line.f[i]>=view.f0&&line.f[i]<=view.f1&&Number.isFinite(line.v?.[i]))values.push(line.v[i])}
     if(!values.length){app.spectrumDrawCache=null;drawSpectrumAxis(ctx,p,h);ctx.fillStyle='#91a3b7';ctx.textAlign='left';ctx.fillText((active?.selected_ready||reference&&data.mean_ready)?'当前范围无有效谱线样本':'频谱计算中…',p.x+10,p.y+20);return}
     values.sort((a,b)=>a-b);
-    prepared={data,active,left,reference:app.meanSpectrum,scope,single,f0:app.view.f0,f1:app.view.f1,bins,mode:app.spectrumYMode,limits:spectrumYLimits(values,app.spectrumYMode),series:series.map(line=>({...line,points:spectrumPoints(line.f,line.v,app.view,bins)}))};
+    prepared={data,active,left,reference:app.meanSpectrum,scope,single,f0:view.f0,f1:view.f1,bins,mode:app.spectrumYMode,limits:spectrumYLimits(values,app.spectrumYMode==='beam'?'full':app.spectrumYMode),series:series.map(line=>({...line,points:spectrumPoints(line.f,line.v,view,bins)}))};
     app.spectrumDrawCache=prepared;
   }
   const[lo,hi]=prepared.limits;drawSpectrumAxis(ctx,p,h,lo,hi);
@@ -913,12 +1049,12 @@ function drawSpectrum(data){
     for(const point of line.points){
       if(point===null){started=false;continue}
       const[f,v]=point;
-      const x=p.x+(f-app.view.f0)/(app.view.f1-app.view.f0)*p.w,y=p.y+(hi-v)/(hi-lo)*p.h;
+      const x=p.x+(f-view.f0)/(view.f1-view.f0)*p.w,y=p.y+(hi-v)/(hi-lo)*p.h;
       if(!started){ctx.moveTo(x-.5*dpr,y);ctx.lineTo(x,y);started=true}else ctx.lineTo(x,y);
     }
     ctx.stroke();
   }
-  ctx.restore();drawReference(ctx,p,true);
+  ctx.restore();drawReference(ctx,p,true,view);
 
 }
 async function pollSpectrum(force=false){
@@ -997,7 +1133,24 @@ function syncNfileSelect(state){
   select.value=String(state.index);
   select.disabled=state.busy||nfileNavigationPending;
 }
+function updateProgress(s){
+  const load=/^Loading M\d+ \((\d+)\/(\d+)\)/.exec(s.message);
+  const saved=/^Saved NPZ \((\d+)\/(\d+)\)/.exec(s.message);
+  for(const cover of document.querySelectorAll('.loading-cover')){
+    if(!s.ready&&s.busy)cover.hidden=false;
+    const bar=cover.querySelector('progress');
+    if(load){bar.max=+load[2];bar.value=+load[1]-1}else bar.removeAttribute('value');
+    cover.querySelector('span').textContent=load?'正在读取 beam '+load[1]+' / '+load[2]:
+      s.manual_mean_pending?'正在计算手动 mask 均值…':'正在载入数据…';
+  }
+  if(s.phase==='saving'){
+    const bar=$('#saveProgress progress');
+    if(saved){bar.max=+saved[2];bar.value=+saved[1]}else bar.removeAttribute('value');
+    $('#saveProgress span').textContent=saved?'已写入 '+saved[1]+' / '+saved[2]+' 个 NPZ':'正在写入标注…';
+  }
+}
 function applyState(s,initial=false){
+  updateProgress(s);
   if(app.scopePending)return;
   const prior=app.state,newGroup=!prior||prior.group.key!==s.group.key;
   const meanChanged=prior&&(prior.manual_mean_epoch!==s.manual_mean_epoch||
@@ -1008,13 +1161,16 @@ function applyState(s,initial=false){
     const canvas=$('#spectrum');canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
   }
   if(newScope||!s.ready||s.busy){
+    app.colorFocus=null;app.colorDrag=null;
     app.drag=null;
     app.profileDrag=null;
   }
   app.state=s;
+  if(selectedRegion&&(newGroup||prior.revision!==s.revision||prior.view_mode!==s.view_mode||
+      prior.selected_beam!==s.selected_beam))selectRegion(null);
   syncReviewTimers(s);
   $('#badge').textContent=s.phase;$('#badge').className='badge '+s.phase;
-  $('#group').textContent=`${s.group.scan}:${s.group.serial} · ${s.group.beams.length}/19 beams · ${s.dirty?'未保存':'已保存/未修改'}`;
+  $('#group').textContent=`idrift ${s.idrift??"—"} · ${s.group.scan}:${s.group.serial} · ${s.group.beams.length}/19 beams · ${s.dirty?'未保存':'已保存/未修改'}`;
   $('#viewMode').value=s.view_mode||'mean';$('#beamSelect').hidden=s.view_mode!=='single';if(s.selected_beam)$('#beamSelect').value=s.selected_beam;
   const label=s.view_mode==='single'?s.selected_beam:'19-beam Mean';
   $('#invalidLegend').textContent=s.view_mode==='single'?'当前 beam 无有效值（NaN）':'19 beams 均无有效值（NaN，不是负值）';
@@ -1025,11 +1181,12 @@ function applyState(s,initial=false){
   if(log.textContent!==nextLog){const follow=log.scrollHeight-log.scrollTop-log.clientHeight<45;log.textContent=nextLog;if(follow)log.scrollTop=log.scrollHeight}
   document.querySelectorAll('.loading-cover').forEach(cover=>cover.hidden=s.ready);
   document.querySelectorAll('.toolbar button,.toolbar select,.toolbar input').forEach(b=>b.disabled=s.busy&&b.id!=='spectrumShare');
+  syncDeleteButton();
   const beams=s.group.beams,idx=beams.indexOf(s.selected_beam),single=s.view_mode==='single';
   $('#prevBeam').disabled=s.busy||single&&idx<=0;$('#nextBeam').disabled=s.busy||single&&idx>=beams.length-1;
   $('#applyManualMean').checked=Boolean(s.apply_manual_mean);
   $('#applyManualMean').disabled=single||s.busy||(!s.ready&&!s.manual_mean_pending)||!('apply_manual_mean' in s);
-  document.querySelectorAll('.loading-cover span').forEach(el=>el.textContent=s.manual_mean_pending?'正在按手动 mask 重算均值…':'载入数据…');
+
   const loaded=s.saved_annotations_loaded===true;
   $('#savedInfo').classList.toggle('saved-loaded',loaded);
   $('#loadedHint').hidden=!loaded;
@@ -1070,16 +1227,21 @@ async function action(payload,{apply=true,navigation=false}={}){
   }catch(error){toast(error.message,true);throw error}
 }
 function setMode(mode){
+  clearColorFocus();
   if(app.mode!==mode){app.drag=null;app.profileDrag=null}
   if(mode!=='inspect'&&extraction.source!=='all')selectSource('all');
   const inspect=mode==='inspect';
   $('.gesture-hint').hidden=inspect;
   $('#spectrum').title=inspect?'横拖选择频段，滚轮缩放频率':'单击定位频率，左右拖选放大频段，Shift + 滚轮缩放频率，Shift + 拖选标记频段';
-  app.mode=mode;document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));
-  const labels={frequency:'频率标记',time:'时间标记',box:'矩形标记',delete:'删除标记',pan:'平移',inspect:'查看 · 单击选起点，Shift + 单击选终点，拖选抽谱；滚轮缩放频率，时间谱滚轮或瀑布图 Shift + 滚轮缩放 record', 'zoom-frequency':'拖选频率放大（不修改 mask）','zoom-time':'拖选时间放大（不修改 mask）'};
+  app.mode=mode;selectRegion(null);document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));
+  const labels={select:'选中 · 点击人工标记；重叠处重复点击切换，方向键移动，Esc 删除',frequency:'频率标记',time:'时间标记',box:'矩形标记',delete:'框删 · 在瀑布图拖框删除相交的标记',pan:'平移',inspect:'查看 · 单击选起点，Shift + 单击选终点，拖选抽谱；滚轮缩放频率，时间谱滚轮或瀑布图 Shift + 滚轮缩放 record', 'zoom-frequency':'拖选频率放大（不修改 mask）','zoom-time':'拖选时间放大（不修改 mask）'};
   $('#modeHint').textContent=`当前模式：${labels[mode]||mode}`;
 }
-document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{setMode(b.dataset.mode);$('#displayOptions').open=false});
+document.querySelectorAll('[data-mode]').forEach(button=>button.onclick=()=>{
+  $('#displayOptions').open=false;
+  if(button.dataset.mode==='delete'&&selectedRegion){editSelected('delete');return}
+  setMode(button.dataset.mode);
+});
 async function changeDataView(){
   const seq=++app.scopeRequest,viewMode=$('#viewMode').value,beam=$('#beamSelect').value;
   app.scopePending=true;syncReviewTimers(null);invalidateImages();app.spectrumRequest++;app.spectrumKey=null;app.colorRanges=[null,null];
@@ -1148,7 +1310,12 @@ function qualityText(label){
 $('#applyDir').onclick=()=>action({action:'directory',path:$('#dirInput').value}).catch(()=>{});
 $('#defaultDir').onclick=()=>action({action:'directory',path:app.state.default_dir}).catch(()=>{});
 $('#clearBeam').onclick=()=>{const s=app.state;if(confirm('清空 '+s.group.serial+' / '+s.selected_beam+' 两个偏振的专属标注？公共层保留，确认保存前可撤销。'))action({action:'clear_beam',group:s.group.key,beam:s.selected_beam}).catch(()=>{})};
-$('#savedInfo').onclick=async()=>{try{const d=await action({action:'saved_info'});$('#savedFile').textContent=d.path;$('#savedBody').textContent=d.saved?Object.entries({Mean:d.saved.polarizations,...d.saved.beam_polarizations}).flatMap(([name,pols])=>pols.flatMap((v,i)=>{const rows=[...(v.frequency_ranges_mhz||[]).map(r=>'频率 '+r.join(' – ')+' MHz'),...(v.time_ranges_records||[]).map(r=>'记录 '+r.join(' – ')),...(v.boxes||[]).map(b=>'频率 '+b.frequency_mhz.join(' – ')+' MHz；记录 '+b.records.join(' – '))];return rows.length?[name+' · Pol'+i,...rows.map(x=>'  '+x)]:[]})).join('\n')||'已保存，未标记任何区域。':'当前目录尚无本 nfile 的标注 JSON。';if(d.saved){
+$('#savedInfo').onclick=async()=>{try{const d=await action({action:'saved_info'});$('#savedFile').textContent=d.path;$('#savedBody').textContent=d.saved?Object.entries({Mean:d.saved.polarizations,...d.saved.beam_polarizations}).flatMap(([name,pols])=>pols.flatMap((v,i)=>{const rows=[...(v.frequency_ranges_mhz||[]).map(r=>'频率 '+r.join(' – ')+' MHz'),...(v.time_ranges_records||[]).map(r=>'记录 '+r.join(' – ')),...(v.boxes||[]).map(b=>'频率 '+b.frequency_mhz.join(' – ')+' MHz；记录 '+b.records.join(' – '))];return rows.length?[name+' · Pol'+i,...rows.map(x=>'  '+x)]:[]})).join('\n')||(d.saved.shared_regions?.length?'':'已保存，未标记任何区域。'):'当前目录尚无本 nfile 的标注 JSON。';if(d.saved){
+  for(const r of d.saved.shared_regions||[]){
+    const g=r.geometry,coords=r.kind==='boxes'?g.frequency_mhz.join(' – ')+' MHz / record '+g.records.join(' – '):
+      g.join(' – ')+(r.kind===regionFields[0]?' MHz':' records');
+    $('#savedBody').textContent+='\n公共 · Pol '+r.pol+' · '+coords+' · 已排除 '+r.excluded_beams.join('、');
+  }
   const flagged=Object.entries(d.saved.beam_quality_labels||{}).filter(([,level])=>level!==0);
   const grades=flagged.length?flagged.map(([beam,level])=>beam+' · '+qualityText(level)).join('\n')+'\n其他 beam：0 · 好文件':'所有 beam：0 · 好文件';
   $('#savedBody').textContent=grades+'\n'+$('#savedBody').textContent;
@@ -1156,19 +1323,36 @@ $('#savedInfo').onclick=async()=>{try{const d=await action({action:'saved_info'}
 $('#restore').onclick=async()=>{if(app.state.dirty&&!confirm('丢弃本 nfile 尚未保存的修改，恢复磁盘版本？'))return;try{await action({action:'revert'});$('#savedDialog').close()}catch{}};
 $('#closeSaved').onclick=()=>$('#savedDialog').close();
 function appendSaveRow(label,counts,quality="—"){const row=document.createElement('tr');for(const value of[label,counts.pol0,counts.pol1,counts.total,quality]){const cell=document.createElement('td');cell.textContent=value;row.appendChild(cell)}$('#saveRows').appendChild(row)}
-function showSaveConfirmation(summary){$('#saveRows').replaceChildren();appendSaveRow('Mean 公共层',summary.mean);for(const[beam,counts]of Object.entries(summary.beams))appendSaveRow(`${beam} 专属层`,counts,qualityText(summary.beam_quality_labels?.[beam]));$('#saveExplanation').textContent=`nfile ${app.state.group.serial} 保存到 ${app.state.save_file}，并更新同目录 19 个逐-beam NPZ；每个最终 mask = Mean 公共层 ∪ 对应 beam 专属层。以下为归一化后的有效区域数，请确认。`;$('#saveConfirm').hidden=false;$('#confirmSave').focus()}
+function showSaveConfirmation(summary){
+  $('#saveRows').replaceChildren();
+  appendSaveRow('全部 beam 公共层',summary.mean);
+  for(const r of summary.shared_regions||[]){
+    appendSaveRow('公共 · 排除 '+r.excluded_beams.join('、'),{pol0:Number(r.pol===0),pol1:Number(r.pol===1),total:1});
+  }
+  for(const [beam,counts] of Object.entries(summary.beams)){
+    appendSaveRow(beam+' 专属层',counts,qualityText(summary.beam_quality_labels?.[beam]));
+  }
+  const formula=summary.shared_regions?.length?'每个最终 mask = 适用于该 beam 的公共区域 ∪ 该 beam 专属层':'每个最终 mask = Mean 公共层 ∪ 对应 beam 专属层';
+  $('#saveExplanation').textContent=`nfile ${app.state.group.serial} 保存到 ${app.state.save_file}，并更新同目录 ${app.state.group.beams.length} 个逐-beam NPZ。${formula}。`;
+  $('#saveConfirm').hidden=false;$('#confirmSave').focus();
+}
 $('#save').onclick=async()=>{try{const d=await action({action:'save_summary'});showSaveConfirmation(d.summary)}catch{}};
-function closeSaveConfirmation(){if(app.state?.busy)return;$('#saveConfirm').hidden=true;$('#save').focus()}
+function closeSaveConfirmation(){if(app.state?.busy||$('#confirmSave').disabled)return;$('#saveConfirm').hidden=true;$('#save').focus()}
 $('#cancelSave').onclick=closeSaveConfirmation;
-$('#confirmSave').onclick=async()=>{const b=$('#confirmSave');b.disabled=true;b.textContent='正在保存…';try{const d=await action({action:'save'});$('#saveConfirm').hidden=true;toast(`已保存 JSON + ${Math.max(0,d.paths.length-1)} 个 beam NPZ`);$('#save').focus()}catch{}finally{b.disabled=false;b.textContent='确认并保存'}};
+$('#confirmSave').onclick=async()=>{const b=$('#confirmSave');b.disabled=true;b.textContent='正在保存…';$('#saveProgress').hidden=false;updateProgress({phase:'saving',message:''});try{const d=await action({action:'save'});$('#saveConfirm').hidden=true;toast(`已保存 JSON + ${Math.max(0,d.paths.length-1)} 个 beam NPZ`);$('#save').focus()}catch{}finally{b.disabled=false;b.textContent='确认并保存 (Enter / S)';$('#saveProgress').hidden=true}};
 $('#contrast').onclick=()=>{app.contrast=(app.contrast+1)%4;app.colorRanges=[null,null];$('#contrast').textContent=`对比度 ${app.contrast+1}/4`;renderAll()};
+function syncColors(){
+  const range=[Math.min(...app.autoLimits.map(r=>r[0])),Math.max(...app.autoLimits.map(r=>r[1]))];
+  app.colorRanges=[[...range],[...range]];renderAll();
+}
+$('#linkColors').onchange=()=>{if($('#linkColors').checked)syncColors()};
 $('#colorAuto').onclick=()=>{app.colorRanges=[null,null];renderAll()};
 function changeImageScale(delta){app.imageScaleIndex=Math.max(0,Math.min(IMAGE_SCALES.length-1,app.imageScaleIndex+delta));const scale=IMAGE_SCALES[app.imageScaleIndex];$('#dpiScale').textContent=`DPI ${scale.toFixed(2).replace(/\.?0+$/,'')}×`;renderAll()}
 $('#dpiDown').onclick=()=>changeImageScale(-1);$('#dpiUp').onclick=()=>changeImageScale(1);
 function changeAutoWidth(delta){app.autoWidth=Math.max(0,Math.min(4,app.autoWidth+delta));$('#rfiWidth').textContent=`宽度 ${2*app.autoWidth+1} px（1–9）`;renderAll()}
 $('#rfiThin').onclick=()=>changeAutoWidth(-1);$('#rfiThick').onclick=()=>changeAutoWidth(1);
 $('#spectrumY').onchange=()=>{app.spectrumYMode=$('#spectrumY').value;requestLocalDraw()};
-$('#reset').onclick=()=>{if(!app.state?.ready)return;rememberView();app.view={f0:app.state.frequency_range[0],f1:app.state.frequency_range[1],t0:0,t1:app.state.shape[0]};navigationChanged(true)};
+$('#reset').onclick=()=>{extraction.bandView=null;if(!app.state?.ready)return;rememberView();app.view={f0:app.state.frequency_range[0],f1:app.state.frequency_range[1],t0:0,t1:app.state.shape[0]};navigationChanged(true)};
 $('#viewBack').onclick=()=>{if(!app.history.length)return;app.view=app.history.pop();$('#viewBack').disabled=!app.history.length;navigationChanged(true)};
 $('#applyManualMean').onchange=async e=>{
   const control=e.target;
@@ -1179,27 +1363,68 @@ $('#applyManualMean').onchange=async e=>{
 };
 $('#applyAuto').onchange=()=>{refreshExtraction();app.spectrumKey=null;app.meanSpectrum=null;app.spectrumData=null;renderAll();pollSpectrum(true)};
 $('#showAuto').onchange=()=>renderAll();
-$('#showManual').onchange=requestLocalDraw;
+$('#showManual').onchange=()=>{if(!$('#showManual').checked)selectRegion(null);requestLocalDraw()};
+function showColorFocus(pol,handle){
+  const range=colorbarValues(pol).selected;
+  $('#coord').textContent=`Pol ${pol} · ${handle==='hi'?'色阶上限':'色阶下限'} ${Number(range[handle==='hi'?1:0].toPrecision(7))} K · ↑ ↓ 微调`;
+}
+function adjustColorLimit(pol,handle,value){
+  const {selected,step}=colorbarValues(pol),range=[...selected],i=handle==='hi'?1:0;
+  const gap=Math.min(selected[1]-selected[0],step);
+  range[i]=i===1?Math.max(value,range[0]+gap):Math.min(value,range[1]-gap);
+  if(!Number.isFinite(range[i])||range[i]===selected[i])return false;
+  app.colorRanges[pol]=range;
+  if($('#linkColors').checked)app.colorRanges[1-pol]=[...range];
+  showColorFocus(pol,handle);
+  // Keep the last bitmap visible until the recolored image arrives.
+  const key=currentImageKey();
+  for(let i=0;i<2;i++)if(app.images[i]){
+    app.imageKeys[i]=key;
+    if(i===pol||$('#linkColors').checked)app.imageQuality[i]='preview';
+  }
+  requestLocalDraw();return true;
+}
 function updateColorDrag(c,event,pol){
-  const drag=app.colorDrag;if(!drag||drag.pol!==pol)return false;
-  const r=c.getBoundingClientRect(),p=plotRect(c),y=(event.clientY-r.top)*c.height/r.height,base=drag.base,span=base[1]-base[0],value=Math.max(base[0],Math.min(base[1],base[1]-(y-p.y)/p.h*span)),range=[...(app.colorRanges[pol]||app.limits[pol])],gap=Math.max(span*.005,Number.EPSILON);
-  if(drag.handle==='lo')range[0]=Math.min(value,range[1]-gap);else range[1]=Math.max(value,range[0]+gap);
-  app.colorRanges[pol]=range;$('#coord').textContent=`Pol${pol} 色标 ${nice(range[0],3)} – ${nice(range[1],3)} K`;
-  // Keep the current bitmap while the handle moves; request recoloring on release.
-  for(let i=0;i<2;i++)if(app.images[i])app.imageKeys[i]=currentImageKey();
-  app.imageQuality[pol]='preview';drawPanel(pol);return true;
+  const drag=app.colorDrag;
+  if(!drag||drag.pol!==pol||drag.id!==event.pointerId)return false;
+  const dy=drag.startY-event.clientY;
+  if(!drag.moved&&Math.abs(dy)<2)return true;
+  drag.moved=true;
+  const value=drag.startValue+dy*drag.unitsPerPixel;
+  adjustColorLimit(pol,drag.handle,Math.max(drag.base[0],Math.min(drag.base[1],value)));
+  return true;
+}
+function clearColorFocus(){
+  if(!app.colorFocus)return;
+  app.colorFocus=null;requestLocalDraw();
 }
 function handleWheel(c,event,axis=event.shiftKey?'time':'frequency'){
   if(!app.state?.ready||app.scopePending||app.state.busy||app.drag||(app.mode!=='inspect'&&!event.altKey&&!event.shiftKey))return;
   const d=dataAt(c,event);if(!d.inside)return;event.preventDefault();
+  if(c===spectrumCanvas&&extraction.bandView){
+    extraction.bandView=zoomAt(spectrumView(),'frequency',d.f,wheelScale(event,c.clientHeight),app.state);
+    requestLocalDraw();return;
+  }
   if(!app.wheelActive){rememberView();app.wheelActive=true}
   const anchor=axis==='time'?d.t:d.f;
   app.view=zoomAt(app.view,axis,anchor,wheelScale(event,c.clientHeight),app.state);navigationChanged();
 }
 canvases.forEach((c,pol)=>{
+  c.addEventListener('blur',clearColorFocus);
   c.addEventListener('pointerdown',e=>{
     if(e.button!==0||!app.state?.ready||app.state.busy||app.scopePending||!$('#saveConfirm').hidden)return;
     const kind=gestureKind(e,app.mode),d=dataAt(c,e);
+    const hit=!e.altKey&&!e.shiftKey&&colorbarHit(c,e,pol);
+    if(hit){
+      e.preventDefault();c.focus({preventScroll:true});c.setPointerCapture(e.pointerId);
+      selectRegion(null);hoveredGuide=null;app.colorFocus={pol,handle:hit.handle};
+      const {selected}=colorbarValues(pol),p=plotRect(c);
+      const cssHeight=p.h*c.getBoundingClientRect().height/c.height;
+      app.colorDrag={...hit,pol,id:e.pointerId,startY:e.clientY,startValue:selected[hit.handle==='hi'?1:0],
+        unitsPerPixel:(hit.base[1]-hit.base[0])/cssHeight,moved:false};
+      showColorFocus(pol,hit.handle);requestLocalDraw();return;
+    }
+    clearColorFocus();
     if(profileAt(c,d)){
       if(app.profileDrag||app.drag)return;
       e.preventDefault();c.focus({preventScroll:true});c.setPointerCapture(e.pointerId);
@@ -1207,8 +1432,8 @@ canvases.forEach((c,pol)=>{
       if(app.profileDrag.mark)$('#coord').textContent=markLabel(app.profileDrag)+'拖选 record';
       return;
     }
-    if(!e.altKey&&!e.shiftKey){const hit=colorbarHit(c,e,pol);if(hit){c.setPointerCapture(e.pointerId);app.colorRanges[pol]=[...(app.colorRanges[pol]||app.limits[pol])];app.colorDrag={pol,handle:hit.handle,base:hit.base};updateColorDrag(c,e,pol);return}}
     if(!d.inside)return;
+    if(kind==='select'){e.preventDefault();c.focus({preventScroll:true});if(!editingSelection)pickRegion(c,pol,d);return}
     if(!kind.startsWith('zoom-')&&!['pan','inspect'].includes(kind)&&!viewIsClear()){toast('正在更新清晰视图，请稍候再标记。');return}
     e.preventDefault();c.focus({preventScroll:true});c.setPointerCapture(e.pointerId);
     app.drag={pol,pointerId:e.pointerId,kind,extend:kind==='inspect'&&e.shiftKey,start:d,now:d,base:{...app.view},remembered:false};
@@ -1248,7 +1473,9 @@ canvases.forEach((c,pol)=>{
         rememberView();app.view=rangeZoomView(app.view,'zoom-time',{t:Math.floor(Math.min(t,pd.start.t))},{t:Math.ceil(Math.max(t,pd.start.t))},app.state);navigationChanged(true);
       }else if(!pd.mark){setMode('inspect');inspectRecord(t,pd.extend);$('#coord').textContent=profileReadout(t,pol);requestLocalDraw()}return;
     }
-    if(app.colorDrag?.pol===pol){updateColorDrag(c,e,pol);app.colorDrag=null;renderAll();return}
+    if(app.colorDrag?.pol===pol&&app.colorDrag.id===e.pointerId){
+      updateColorDrag(c,e,pol);const moved=app.colorDrag.moved;app.colorDrag=null;if(moved)renderAll();return;
+    }
     if(!app.drag||app.drag.pol!==pol||app.drag.pointerId!==e.pointerId)return;
     const drag=app.drag,d=dataAt(c,e),p=plotRect(c);app.drag=null;
     const dx=Math.abs(d.x-drag.start.x),dy=Math.abs(d.y-drag.start.y),threshold=3*p.dpr;
@@ -1303,7 +1530,7 @@ const spectrumCanvas=$('#spectrum');
 function spectrumPoint(event){
   const point=dataAt(spectrumCanvas,event),p=plotRect(spectrumCanvas);
   point.x=Math.max(p.x,Math.min(p.x+p.w,point.x));
-  point.f=Math.max(app.view.f0,Math.min(app.view.f1,point.f));
+  point.f=Math.max(spectrumView().f0,Math.min(spectrumView().f1,point.f));
   return point;
 }
 spectrumCanvas.addEventListener('pointerdown',e=>{
@@ -1378,7 +1605,7 @@ function findGuide(canvas,event){
   const point=dataAt(canvas,event),p=plotRect(canvas),pol=canvases.indexOf(canvas);
   const overProfile=pol>=0&&profileAt(canvas,point);
   if(!point.inside&&!overProfile)return;
-  const tolerance=7*p.dpr,view=app.view;
+  const tolerance=7*p.dpr,view=canvas===spectrumCanvas?spectrumView():app.view;
   const f=app.referenceFrequency,row=app.referenceRecord;
   const nearFrequency=point.inside && f!==null && f>=view.f0 && f<=view.f1 &&
     Math.abs(point.f-f)*p.w/(view.f1-view.f0)<=tolerance;
@@ -1452,8 +1679,8 @@ function initLayout(){
 }
 const shortcutControls={
   '[':'#prevBeam',']':'#nextBeam',o:'#applyAuto',v:'#showAuto',m:'#showManual',a:'#both',
-  d:'[data-mode="frequency"]',t:'[data-mode="time"]',c:'[data-mode="box"]',
-  w:'[data-mode="delete"]',g:'[data-mode="pan"]',q:'#undo',s:'#save',l:'#savedInfo',
+  e:'[data-mode="select"]',w:'[data-mode="inspect"]',f:'[data-mode="frequency"]',t:'[data-mode="time"]',c:'[data-mode="box"]',
+  d:'[data-mode="delete"]',g:'[data-mode="pan"]',q:'#undo',s:'#save',l:'#savedInfo',
   '0':'#reset',',':'#displayOptions > summary'
 };
 for(const [key,selector] of Object.entries(shortcutControls)){
@@ -1463,19 +1690,41 @@ for(const [key,selector] of Object.entries(shortcutControls)){
 }
 addEventListener('keydown',e=>{
   if(!$('#saveConfirm').hidden){
+    if(!e.isComposing&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&
+       (e.key.toLowerCase()==='s'||(e.key==='Enter'&&e.target!==$('#cancelSave')))){
+      e.preventDefault();if(!e.repeat&&!$('#confirmSave').disabled)$('#confirmSave').click();return;
+    }
     if(e.key==='Escape'){e.preventDefault();closeSaveConfirmation()}
     if(e.key==='Tab'){const buttons=[$('#cancelSave'),$('#confirmSave')].filter(b=>!b.disabled);if(buttons.length){e.preventDefault();const i=buttons.indexOf(document.activeElement);buttons[(i+(e.shiftKey?-1:1)+buttons.length)%buttons.length].focus()}}
     return;
   }
   if(e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||e.target.isContentEditable||e.target.closest('dialog[open],input:not([type=checkbox]),select,textarea'))return;
-  if(e.key==='Escape'){app.drag=null;app.profileDrag=null;app.colorDrag=null;$('#displayOptions').open=false;requestLocalDraw();return}
+  if(e.key==='Escape'){
+    if(e.repeat||document.querySelector('dialog[open]'))return;
+    if($('#displayOptions').open){e.preventDefault();$('#displayOptions').open=false;return}
+    if(app.drag||app.profileDrag||app.colorDrag){
+      e.preventDefault();app.drag=null;app.profileDrag=null;if(app.colorDrag?.moved)renderAll();app.colorDrag=null;requestLocalDraw();return;
+    }
+  }
   if(!app.state?.ready||app.state.busy||app.scopePending||e.shiftKey||app.drag||app.profileDrag||app.colorDrag||document.querySelector('dialog[open]'))return;
+  const focus=app.colorFocus;
+  if(focus&&e.target===canvases[focus.pol]&&['ArrowUp','ArrowDown'].includes(e.key)){
+    e.preventDefault();
+    const {selected,step}=colorbarValues(focus.pol),value=selected[focus.handle==='hi'?1:0];
+    if(adjustColorLimit(focus.pol,focus.handle,value+(e.key==='ArrowUp'?step:-step)))renderAll();
+    return;
+  }
+  if(app.mode==='select'&&selectedRegion){
+    const op={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',Escape:'delete',Delete:'delete',Backspace:'delete'}[e.key];
+    if(op){e.preventDefault();if(op!=='delete'||!e.repeat)editSelected(op);return}
+  }
   if(moveHoveredGuide(e.key)){e.preventDefault();return}
   if(e.repeat)return;
   const selector=shortcutControls[e.key.toLowerCase()];
   if(typeof selector!=='string')return;
   const target=$(selector);if(target.disabled)return;
-  e.preventDefault();target.click();
+  e.preventDefault();
+  target.click();
 });
 initLayout();
 new ResizeObserver(()=>{if(app.state?.ready)navigationChanged()}).observe($('.plot-stack'));

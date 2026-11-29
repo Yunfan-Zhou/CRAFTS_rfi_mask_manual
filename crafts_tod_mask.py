@@ -64,6 +64,17 @@ class PolarizationMask:
         return bool(self.frequency_ranges_mhz or self.time_ranges_records or self.boxes)
 
 
+REGION_FIELDS = ("frequency_ranges_mhz", "time_ranges_records", "boxes")
+
+
+@dataclass
+class SharedRegion:
+    pol: int
+    kind: str
+    geometry: list | dict
+    excluded_beams: list[str]
+
+
 @dataclass
 class MaskDocument:
     scan_name: str
@@ -90,6 +101,7 @@ class MaskDocument:
     time_unit: str = "record"
     interval_convention: str = "frequency closed; record intervals half-open [start, stop)"
 
+    shared_regions: list[SharedRegion] = field(default_factory=list)
     beam_quality_labels: dict[str, int] = field(default_factory=dict)
 
     @classmethod
@@ -280,7 +292,13 @@ def normalize_document(document: MaskDocument) -> MaskDocument:
             )
         )
     document.beam_polarizations = normalized_beams
-    document.authoring_scope_schema = AUTHORING_SCOPE_SCHEMA
+    for region in document.shared_regions:
+        if (region.pol not in (0, 1) or region.kind not in REGION_FIELDS
+                or not region.excluded_beams or set(region.excluded_beams) - set(EXPECTED_BEAMS)):
+            raise ValueError("Invalid scoped common region")
+        region.excluded_beams = sorted(set(region.excluded_beams))
+    document.authoring_scope_schema = ("global-with-beam-exceptions-v2"
+                                       if document.shared_regions else AUTHORING_SCOPE_SCHEMA)
     return document
 
 
@@ -290,7 +308,10 @@ def save_mask_document(path: str | Path, document: MaskDocument) -> None:
     document.saved_at_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
     normalize_document(document)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(asdict(document), indent=2) + "\n", encoding="utf-8")
+    fields = asdict(document)
+    if not document.shared_regions:
+        fields.pop("shared_regions")
+    temporary.write_text(json.dumps(fields, indent=2) + "\n", encoding="utf-8")
     temporary.replace(path)
 
 
@@ -309,6 +330,7 @@ def load_mask_document(path: str | Path, group: TodGroup) -> MaskDocument:
     document = MaskDocument(
         polarizations=polarizations,
         beam_polarizations=beam_polarizations,
+        shared_regions=[SharedRegion(**r) for r in values.pop("shared_regions", [])],
         **values,
     )
     if (
@@ -752,6 +774,22 @@ def _expand_polarization_mask(
     return mask
 
 
+def shared_beam_layer(document, beam, pol):
+    layer = PolarizationMask()
+    for region in document.shared_regions:
+        if region.pol == pol and beam not in region.excluded_beams:
+            getattr(layer, region.kind).append(region.geometry)
+    return layer
+
+
+def additional_beam_layers(document, beam):
+    layers = [shared_beam_layer(document, beam, pol) for pol in (0, 1)]
+    for layer, private in zip(layers, document.beam_polarizations.get(beam, [])):
+        for kind in REGION_FIELDS:
+            getattr(layer, kind).extend(getattr(private, kind))
+    return layers
+
+
 def build_mask(
     frequency_mhz: np.ndarray,
     ntime: int,
@@ -768,8 +806,8 @@ def build_mask(
     )
     if beam is not None:
         beam = str(beam).upper()
-        beam_layers = document.beam_polarizations.get(beam)
-        if beam_layers is not None:
+        beam_layers = additional_beam_layers(document, beam)
+        if beam_layers[polarization].has_regions:
             mask |= _expand_polarization_mask(
                 frequency_mhz, ntime, beam_layers[polarization], record_offset
             )
@@ -856,6 +894,7 @@ def mask_document_region_summary(document: MaskDocument) -> dict[str, object]:
     return {
         "beam_quality_labels": dict(normalized.beam_quality_labels),
         "mean": _region_counts(normalized.polarizations),
+        "shared_regions": [asdict(r) for r in normalized.shared_regions],
         "beams": {
             beam: _region_counts(
                 normalized.beam_polarizations.get(
@@ -876,6 +915,7 @@ def save_beam_mask_products(
     document: MaskDocument,
     json_path: str | Path,
     native_record_counts: dict[str, int] | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> list[Path]:
     """Write one manual-only, exact-grid mask product for each input beam."""
     global_manual = np.stack(
@@ -895,6 +935,11 @@ def save_beam_mask_products(
         native_global = global_manual[:records]
         manual = native_global.copy()
         beam_layers = document.beam_polarizations.get(item.beam)
+        for pol in (0, 1):
+            layer = shared_beam_layer(document, item.beam, pol)
+            if layer.has_regions:
+                manual[:, :, pol] |= _expand_polarization_mask(frequency_mhz, records, layer)
+        global_count = np.count_nonzero(manual)
         beam_specific_count = 0
         if beam_layers is not None:
             for polarization in (0, 1):
@@ -931,7 +976,7 @@ def save_beam_mask_products(
                 reviewed_clean=np.asarray(flagged_count == 0),
                 manual_sample_count=np.asarray(flagged_count, dtype=np.int64),
                 manual_global_sample_count=np.asarray(
-                    np.count_nonzero(native_global), dtype=np.int64
+                    global_count, dtype=np.int64
                 ),
                 manual_beam_specific_sample_count=np.asarray(
                     beam_specific_count, dtype=np.int64
@@ -947,4 +992,6 @@ def save_beam_mask_products(
             )
         temporary.replace(target)
         output_paths.append(target)
+        if progress is not None:
+            progress(len(output_paths), len(group.files))
     return output_paths

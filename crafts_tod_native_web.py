@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import csv
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from io import BytesIO
@@ -33,6 +34,10 @@ from crafts_tod_mask import (
     BeamAveragedTod,
     MaskDocument,
     PolarizationMask,
+    SharedRegion,
+    REGION_FIELDS,
+    EXPECTED_BEAMS,
+    additional_beam_layers,
     SingleBeamTod,
     beam_mask_path,
     build_mask,
@@ -50,7 +55,7 @@ from crafts_tod_mask import (
 )
 
 
-APP_VERSION = "manual-rfi-web-1.4.0"
+APP_VERSION = "manual-rfi-web-1.6.0"
 DEFAULT_INPUT_DIR = Path(
     "/data71/common_storage/zhouyunfan/test_codex20260722/oldpipeline/test_all/"
     "gzn_20260831/five_stripes_current_modules_0001_0010_v2/server_data/"
@@ -64,6 +69,72 @@ DEFAULT_MASK_DIR = Path(
 
 def _jsonable_document(document: MaskDocument) -> dict[str, Any]:
     return asdict(document)
+
+
+def visible_regions(doc, pol, beam):
+    layers = [("common", doc.polarizations[pol])]
+    if beam:
+        layers.append(("private", doc.beam_polarizations[beam][pol]))
+    for scope, layer in layers:
+        for kind in REGION_FIELDS:
+            for index, geometry in enumerate(getattr(layer, kind)):
+                yield dict(scope=scope, kind=kind, pol=pol, index=index, geometry=geometry)
+    for index, region in enumerate(doc.shared_regions):
+        if region.pol == pol and beam not in region.excluded_beams:
+            yield dict(scope="shared", kind=region.kind, pol=pol, index=index, geometry=region.geometry)
+
+
+def region_overlaps(kind, geometry, f0, f1, start, stop):
+    if kind != "time_ranges_records":
+        lo, hi = geometry["frequency_mhz"] if kind == "boxes" else geometry
+        if hi < f0 or lo > f1:
+            return False
+    if kind != "frequency_ranges_mhz":
+        lo, hi = geometry["records"] if kind == "boxes" else geometry
+        if hi <= start or lo >= stop:
+            return False
+    return True
+
+
+def translate_region(kind, geometry, direction, freq, ntime):
+    updated = copy.deepcopy(geometry)
+    horizontal = direction in ("left", "right")
+    if horizontal and kind != "time_ranges_records" and len(freq) > 1:
+        interval = updated["frequency_mhz"] if kind == "boxes" else updated
+        step = float(np.median(np.diff(freq))) * (1 if direction == "right" else -1)
+        delta = max(freq[0] - interval[0], min(freq[-1] - interval[1], step))
+    elif not horizontal and kind != "frequency_ranges_mhz":
+        interval = updated["records"] if kind == "boxes" else updated
+        delta = max(-interval[0], min(ntime - interval[1], 1 if direction == "up" else -1))
+    else:
+        return updated
+    interval[:] = [value + delta for value in interval]
+    return updated
+
+
+def change_region(doc, ref, beam, replacement):
+    """Return the destination scope, preserving other beams' common geometry."""
+    scope, kind, pol, index = (ref[k] for k in ("scope", "kind", "pol", "index"))
+    if scope == "shared":
+        region = doc.shared_regions[index]
+        if beam:
+            region.excluded_beams.append(beam)
+            if set(region.excluded_beams) == set(EXPECTED_BEAMS):
+                doc.shared_regions.pop(index)
+        elif replacement is None:
+            doc.shared_regions.pop(index)
+        else:
+            region.geometry = replacement
+            return scope
+    else:
+        source = doc.polarizations if scope == "common" else doc.beam_polarizations[beam]
+        geometry = getattr(source[pol], kind).pop(index)
+        if beam and scope == "common":
+            doc.shared_regions.append(SharedRegion(pol, kind, geometry, [beam]))
+    if replacement is not None:
+        target = doc.beam_polarizations[beam] if beam else doc.polarizations
+        getattr(target[pol], kind).append(replacement)
+    return "private" if beam else "common"
 
 
 def _viridis_lut() -> np.ndarray:
@@ -217,6 +288,21 @@ def render_view_image(
     )
 
 
+def group_idrifts(groups, catalog):
+    if catalog is None:
+        return {}
+    with Path(catalog).open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    lookup = {(row["source_name"], row["obsdate"]): int(row["idrift"]) for row in rows}
+    result = {}
+    for group in groups:
+        parts = group.files[0].path.parts
+        for (scan, date), number in lookup.items():
+            if scan == group.scan_name and (date in parts or f"{scan}__{date}" in parts):
+                result[group.key] = number
+    return result
+
+
 class NativeMaskState:
     def __init__(self, args: argparse.Namespace) -> None:
         self.default_dir = Path(args.mask_dir).resolve()
@@ -235,6 +321,7 @@ class NativeMaskState:
         self.groups = discover_groups(args.input_dir)
         if not self.groups:
             raise FileNotFoundError(f"No *_T.fits groups found under {args.input_dir}")
+        self.idrifts = group_idrifts(self.groups, getattr(args, "idrift_catalog", None))
         self.index = self._target_index(args.target)
         self.aggregate: BeamAveragedTod | None = None
         self.document = MaskDocument.empty(self.groups[self.index])
@@ -305,6 +392,7 @@ class NativeMaskState:
             pending = self.apply_manual_mean and self.manual_display is None
             group = self.group
             return {
+                "idrift": self.idrifts.get(group.key),
                 "version": APP_VERSION, "save_dir": str(self.args.mask_dir),
                 "save_root": str(self.save_root), "default_dir": str(self.default_dir),
                 "save_file": str(mask_path(self.args.mask_dir, group)), "last_saved": self.last_saved,
@@ -544,9 +632,14 @@ class NativeMaskState:
                 elif mode == "box":
                     item.boxes.append({"frequency_mhz": [x0, x1], "records": [start, stop]})
                 elif mode == "delete":
-                    item.frequency_ranges_mhz = [r for r in item.frequency_ranges_mhz if r[1] < x0 or r[0] > x1]
-                    item.time_ranges_records = [r for r in item.time_ranges_records if r[1] <= start or r[0] >= stop]
-                    item.boxes = [b for b in item.boxes if b["frequency_mhz"][1] < x0 or b["frequency_mhz"][0] > x1 or b["records"][1] <= start or b["records"][0] >= stop]
+                    for kind in REGION_FIELDS:
+                        entries = getattr(item, kind)
+                        entries[:] = [g for g in entries if not region_overlaps(kind, g, x0, x1, start, stop)]
+                    if self.view_mode == "mean":
+                        self.document.shared_regions[:] = [
+                            r for r in self.document.shared_regions if r.pol != target
+                            or not region_overlaps(r.kind, r.geometry, x0, x1, start, stop)
+                        ]
                 else:
                     raise ValueError(f"Unknown edit mode: {mode}")
             normalize_document(self.document)
@@ -555,6 +648,55 @@ class NativeMaskState:
             self.revision += 1
             self._log(f"Manual {mode} edit added to {scope_label} ({'both pols' if len(targets) == 2 else f'pol {pol}'})", "ready", False)
         self.schedule_spectrum()
+
+    def edit_selected(self, payload):
+        with self.lock:
+            beam = self.selected_beam if self.view_mode == "single" else None
+            if (self.aggregate is None or self.single_loading or self.group.key != payload["group"]
+                    or beam != payload["beam"] or self.revision != payload["revision"]):
+                raise ValueError("标注或视图已更新，请重新选中区域")
+            ref = payload["region"]
+            pol = ref["pol"]
+            direction = payload["operation"]
+            if pol not in (0, 1) or direction not in ("left", "right", "up", "down", "delete"):
+                raise ValueError("无效的区域操作")
+            if ref not in list(visible_regions(self.document, pol, beam)):
+                raise ValueError("所选区域已改变")
+            geometry, kind = ref["geometry"], ref["kind"]
+            replacement = None if direction == "delete" else translate_region(
+                kind, geometry, direction, self.frequency, len(self.mjd))
+            if replacement == geometry:
+                return ref
+            targets = [ref]
+            if payload.get("both"):
+                # A counterpart must be the same geometry and authorship (private or common).
+                matches = [r for r in visible_regions(self.document, 1-pol, beam)
+                           if r["kind"] == kind and r["geometry"] == geometry
+                           and (r["scope"] == "private") == (ref["scope"] == "private")]
+                if len(matches) > 1:
+                    raise ValueError("另一偏振存在多个相同区域，请关闭双偏振后分别编辑")
+                targets.extend(matches)
+            self._push_undo()
+            # Shared entries of both polarizations live in one indexed list.
+            for target in sorted(targets, key=lambda r: r["index"], reverse=True):
+                dest = change_region(self.document, target, beam, replacement)
+                if target is ref:
+                    scope = dest
+            normalize_document(self.document)
+            self.document.done = False
+            self.dirty = True
+            self.revision += 1
+            self._log(f"{beam or 'Mean'} · {direction} · Pol " + ", ".join(str(r["pol"]) for r in targets))
+            selection = None
+            if replacement is not None:
+                for r in visible_regions(self.document, pol, beam):
+                    if r["scope"] == scope and r["kind"] == kind:
+                        g = r["geometry"]
+                        if g == replacement or (kind != "boxes" and g[0] <= replacement[0] and g[1] >= replacement[1]):
+                            selection = r
+                            break
+        self.schedule_spectrum()
+        return selection
 
     def set_quality_label(self, group_key: str, beam: str, label: int) -> None:
         label = validate_quality_label(label)
@@ -678,7 +820,8 @@ class NativeMaskState:
         def write() -> list[Path]:
             save_mask_document(json_target, document)
             self.disk_signature = self.signature(json_target)
-            return save_beam_mask_products(self.args.mask_dir, group=group, frequency_mhz=frequency, mjd=mjd, document=document, json_path=json_target, native_record_counts=getattr(self, "native_record_counts", None))
+            return save_beam_mask_products(self.args.mask_dir, group=group, frequency_mhz=frequency, mjd=mjd, document=document, json_path=json_target, native_record_counts=getattr(self, "native_record_counts", None),
+                progress=lambda done, total: self._log(f"Saved NPZ ({done}/{total})"))
 
         try:
             paths = await asyncio.get_running_loop().run_in_executor(self.executor, write)
@@ -698,10 +841,11 @@ class NativeMaskState:
     def _masked_beam_means(self, group, load_token, document, medians, cached):
         # Common exclusions apply to every beam equally and are handled on
         # the finished grid. Only per-beam edits require new sample counts.
-        layers = {
-            beam: pols for beam, pols in document.beam_polarizations.items()
-            if any(pol.has_regions for pol in pols)
-        }
+        layers = {}
+        for beam in group.beams:
+            pols = additional_beam_layers(document, beam)
+            if any(pol.has_regions for pol in pols):
+                layers[beam] = pols
         if not layers:
             return None
         if cached is not None and layers == cached[0]:
@@ -1101,6 +1245,8 @@ class ActionHandler(BaseHandler):
             result: dict[str, Any] = {}
             if action == "edit":
                 self.state.edit(payload)
+            elif action == "edit_selected":
+                result["selection"] = self.state.edit_selected(payload)
             elif action == "quality_label":
                 self.state.set_quality_label(payload["group"], payload["beam"], payload["label"])
             elif action == "directory":
@@ -1146,6 +1292,9 @@ class ActionHandler(BaseHandler):
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", nargs="?", help="nfile, group key, or SCAN:NFILE")
+    catalog = Path(__file__).resolve().parents[2] / "datapath_file_stats/swr_file_counts_selected_regions.csv"
+    parser.add_argument("--idrift-catalog", type=Path, default=catalog if catalog.is_file() else None,
+                        help="CSV with idrift, source_name, obsdate columns")
     parser.add_argument("--input-dir", type=Path, default=DEFAULT_INPUT_DIR)
     parser.add_argument("--mask-dir", type=Path, default=DEFAULT_MASK_DIR)
     parser.add_argument("--save-root", type=Path, help="Allowed parent of manual mask directories")
