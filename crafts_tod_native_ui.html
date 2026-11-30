@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="application-version" content="manual-rfi-ui-1.14.0">
+<meta name="application-version" content="manual-rfi-ui-1.16.0">
 <title>CRAFTS Manual RFI Mask</title>
 <style>
 :root {
@@ -320,7 +320,7 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
           <label class="check" title="按当前公共层及各 beam 的手动标记剔除样本，再计算 19-beam Mean"><input id="applyManualMean" type="checkbox">Mean 应用手动 mask</label>
           <label class="check"><input id="showAuto" type="checkbox" checked>显示自动标记</label>
           <label class="check" title="显示或隐藏两幅瀑布图上的手动 mask 区域"><input id="showManual" type="checkbox" checked>显示手动标记</label>
-          <label class="check"><input id="both" type="checkbox">双偏振</label>
+          <label class="check"><input id="both" type="checkbox" checked>双偏振</label>
         </div>
         <div class="control-group save-controls">
           <button id="save" class="primary">保存</button>
@@ -356,6 +356,9 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
           <summary>显示设置</summary>
           <div class="display-popover">
             <div class="display-row">
+              <label><input id="advanceAfterSave" type="checkbox" checked>保存成功后打开下一个 nfile</label>
+            </div>
+            <div class="display-row">
               <span class="display-label">范围缩放</span>
               <button data-mode="zoom-frequency">频率放大</button>
               <button data-mode="zoom-time">时间放大</button>
@@ -365,6 +368,7 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
               <span class="display-label">瀑布图色阶</span>
               <button id="contrast">对比度 1/4</button>
               <label><input type="checkbox" id="linkColors">两偏振共用色阶</label>
+              <button id="colorNumbers" type="button">输入色阶…</button>
               <button id="colorAuto" title="清除 Pol0/Pol1 手动色标范围">色标自动</button>
               <p class="display-note">1/4 至 4/4 分别使用 P0.5–P99.5、P1–P99、P2–P98、P5–P95。拖动右侧色标箭头可单独设置上下限。</p>
             </div>
@@ -390,6 +394,7 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
                 <option value="full">完整范围</option>
                 <option value="beam">当前 beam 完整范围</option>
               </select>
+              <label title="每条谱线分别使用自身频段内有效通道的中位数，缩放时保持基准"><input id="spectrumMedian" type="checkbox" checked>Mean K 减自身中位数</label>
             </div>
             <div class="display-row">
               <label class="display-label"><input type="checkbox" id="profileOn" checked>竖向时间谱</label>
@@ -413,7 +418,7 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
             </div>
           </div>
         </details>
-        <div class="control-group entry-controls" aria-label="nfile 导航，无快捷键"><button id="prev">上一个 nfile</button><button id="next">下一个 nfile</button><select id="nfileSelect" aria-label="选择 nfile" title="直接选择 nfile"></select></div>
+        <div class="control-group entry-controls" aria-label="nfile 导航"><button id="prev">上一个 nfile</button><button id="next">下一个 nfile</button><select id="nfileSelect" aria-label="选择 nfile" title="直接选择 nfile"></select></div>
       </div>
       <div class="interaction-strip">
         <span id="modeHint">当前模式：频率标记</span>
@@ -464,6 +469,16 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
     </section>
   </aside>
 </div>
+<dialog id="colorDialog">
+  <form id="colorForm">
+    <h2>瀑布图色阶</h2>
+    <label>偏振 <select id="colorPol"><option value="0">Pol 0</option><option value="1">Pol 1</option></select></label>
+    <span id="colorLinked" hidden>两个偏振同步</span>
+    <p><label>下限 (K) <input type="number" id="colorLow" step="any" required></label></p>
+    <p><label>上限 (K) <input type="number" id="colorHigh" step="any" required></label></p>
+    <button type="button" id="colorCancel">取消</button> <button class="primary" type="submit">应用色阶</button>
+  </form>
+</dialog>
 <dialog id="savedDialog"><h2>当前 nfile 的磁盘标注</h2><div id="savedFile"></div><pre id="savedBody"></pre><button id="restore">载入此标注</button><button id="closeSaved">关闭</button></dialog>
 <div id="saveConfirm" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="saveTitle" hidden>
   <div class="save-dialog">
@@ -508,12 +523,16 @@ function colorbarValues(pol){
     ?[Math.min(...app.autoLimits.map(r=>r[0])),Math.max(...app.autoLimits.map(r=>r[1]))]
     :app.autoLimits[pol];
   const selected=app.colorRanges[pol]||app.limits[pol];
-  const base=[Math.min(automatic[0],selected[0]),Math.max(automatic[1],selected[1])];
-  return {base,selected,step:(automatic[1]-automatic[0])/200};
+  const autoSpan=automatic[1]-automatic[0],span=selected[1]-selected[0];
+  // Keep narrow limits resolvable in pixels, including room below the lower limit.
+  let base=span<autoSpan/8?[selected[0]-span/2,selected[1]+span/2]:
+    [Math.min(automatic[0],selected[0]),Math.max(automatic[1],selected[1])];
+  if(app.colorDrag&&(app.colorDrag.pol===pol||$('#linkColors').checked))base=app.colorDrag.base;
+  return {base,selected,step:Math.min(autoSpan/200,span/32)};
 }
 function colorbarLayout(p,pol){
   const {base,selected}=colorbarValues(pol),d=p.dpr,x=p.x+p.w+13*d,w=12*d;
-  const y=value=>p.y+(base[1]-value)/(base[1]-base[0]||1)*p.h;
+  const y=value=>p.y+Math.min(1,Math.max(0,(base[1]-value)/(base[1]-base[0]||1)))*p.h;
   return {x,w,base,selected,hiY:y(selected[1]),loY:y(selected[0]),labelX:x+w+15*d};
 }
 function drawColorbar(ctx,p,pol){
@@ -622,7 +641,7 @@ function drawReference(ctx,p,showLabel=true,view=app.view){const f=app.reference
 function spectrumTick(v,step){const a=Math.abs(v);if(a>=10000||a>0&&a<.0001)return v.toExponential(2);const digits=Number.isFinite(step)&&step>0?Math.max(0,Math.min(5,-Math.floor(Math.log10(step)))):2;return v.toFixed(digits)}
 function quantile(sorted,q){if(sorted.length===1)return sorted[0];const position=(sorted.length-1)*q,index=Math.floor(position),fraction=position-index;return sorted[index]+(sorted[Math.min(index+1,sorted.length-1)]-sorted[index])*fraction}
 function spectrumYLimits(sorted,mode){let lo,hi;if(mode==='full'){lo=sorted[0];hi=sorted[sorted.length-1]}else if(mode==='percentile'){lo=quantile(sorted,.005);hi=quantile(sorted,.995)}else{const q1=quantile(sorted,.25),q3=quantile(sorted,.75),iqr=q3-q1,strong=mode==='strong',fence=strong?1.5:2.5,tail=strong?.02:.01;lo=Math.max(quantile(sorted,tail),q1-fence*iqr);hi=Math.min(quantile(sorted,1-tail),q3+fence*iqr)}if(!(hi>lo)){const centre=Number.isFinite(lo)?lo:0,span=Math.max(1,Math.abs(centre)*.05);return[centre-span,centre+span]}const margin=(hi-lo)*.08;return[lo-margin,hi+margin]}
-function drawSpectrumAxis(ctx,p,h,lo=null,hi=null){const view=spectrumView();ctx.strokeStyle='#304257';ctx.lineWidth=p.dpr;ctx.strokeRect(p.x,p.y,p.w,p.h);ctx.font=`${11*p.dpr}px system-ui`;ctx.fillStyle='#91a3b7';ctx.textAlign='center';ctx.textBaseline='top';for(let i=0;i<=5;i++){const x=p.x+p.w*i/5,f=view.f0+(view.f1-view.f0)*i/5;ctx.beginPath();ctx.moveTo(x,p.y);ctx.lineTo(x,p.y+p.h);ctx.strokeStyle=i===0||i===5?'#304257':'#1b2837';ctx.stroke();ctx.fillText(nice(f,1),x,p.y+p.h+5*p.dpr)}if(lo!==null&&hi!==null){ctx.textAlign='right';ctx.textBaseline='middle';for(let i=0;i<=4;i++){const y=p.y+p.h*i/4,v=hi-(hi-lo)*i/4;ctx.fillText(spectrumTick(v,(hi-lo)/4),p.x-7*p.dpr,y)}ctx.save();ctx.translate(13*p.dpr,p.y+p.h/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText('Mean (K)',0,0);ctx.restore()}ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText('Frequency (MHz)',p.x+p.w/2,h-1*p.dpr)}
+function drawSpectrumAxis(ctx,p,h,lo=null,hi=null){const view=spectrumView();ctx.strokeStyle='#304257';ctx.lineWidth=p.dpr;ctx.strokeRect(p.x,p.y,p.w,p.h);ctx.font=`${11*p.dpr}px system-ui`;ctx.fillStyle='#91a3b7';ctx.textAlign='center';ctx.textBaseline='top';for(let i=0;i<=5;i++){const x=p.x+p.w*i/5,f=view.f0+(view.f1-view.f0)*i/5;ctx.beginPath();ctx.moveTo(x,p.y);ctx.lineTo(x,p.y+p.h);ctx.strokeStyle=i===0||i===5?'#304257':'#1b2837';ctx.stroke();ctx.fillText(nice(f,1),x,p.y+p.h+5*p.dpr)}if(lo!==null&&hi!==null){ctx.textAlign='right';ctx.textBaseline='middle';for(let i=0;i<=4;i++){const y=p.y+p.h*i/4,v=hi-(hi-lo)*i/4;ctx.fillText(spectrumTick(v,(hi-lo)/4),p.x-7*p.dpr,y)}ctx.save();ctx.translate(13*p.dpr,p.y+p.h/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText($('#spectrumMedian').checked?'Mean − median (K)':'Mean (K)',0,0,p.h);ctx.restore()}ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText('Frequency (MHz)',p.x+p.w/2,h-1*p.dpr)}
 const app={state:null,mode:'frequency',contrast:0,autoWidth:1,imageScaleIndex:2,spectrumYMode:'strong',view:null,drag:null,colorDrag:null,colorFocus:null,colorRanges:[null,null],autoLimits:[[0,1],[0,1]],renderSeq:0,spectrumRevision:-1,images:[null,null],imageViews:[null,null],imageKeys:[null,null],imageQuality:[null,null],limits:[[0,1],[0,1]],spectrumData:null,meanSpectrum:null,referenceFrequency:null,referenceRecord:null,profileDrag:null,profileLimits:null,dataEpoch:0,history:[],framePending:false,renderPending:false,renderRunning:false,renderTimer:null,settleTimer:null,renderQuality:'final',lastRenderStart:0,controllers:[],wheelActive:false,scopePending:false,scopeRequest:0,spectrumRequest:0,spectrumInFlight:false,spectrumPending:false,spectrumKey:null,sidebarUserChoice:false};
 
 function sameView(a,b){return Boolean(a&&b&&['f0','f1','t0','t1'].every(k=>Math.abs(a[k]-b[k])<1e-9))}
@@ -707,7 +726,7 @@ function drawManual(c,ctx,p,pol){
   if(highlight){ctx.save();ctx.strokeStyle='#fff39c';ctx.lineWidth=3*p.dpr;ctx.strokeRect(...highlight);ctx.restore()}
   if(extraction.source==='region'&&extraction.region){
     const r=extraction.region,origin=app.state.frequency_range[0],step=channelStep();
-    const a=xy(c,origin+(r.left-.5)*step,r.stop),b=xy(c,origin+(r.right-.5)*step,r.first);
+    const a=xy(c,origin+(r.boxLeft-.5)*step,r.stop),b=xy(c,origin+(r.boxRight-.5)*step,r.first);
     ctx.strokeStyle='#57c7ff';ctx.setLineDash([5*p.dpr,4*p.dpr]);ctx.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y);ctx.setLineDash([]);
   }
   if(app.drag&&app.drag.kind!=='spectrum-range'&&app.drag.pol===pol&&app.drag.now){
@@ -989,15 +1008,31 @@ $('#extractBand').onclick=()=>{
   $('#extractBand').textContent=full?'返回选区频段':'查看全频段';
   refreshExtraction();requestLocalDraw();
 };
+// Spectrum payload arrays are immutable. Reuse the centered values across redraws and zooms.
+const centeredPolarizations=new WeakMap();
+function centeredSpectrum(values){
+  if(!values?.length)return values;
+  let centered=centeredPolarizations.get(values);
+  if(!centered){
+    const finite=values.filter(Number.isFinite).sort((a,b)=>a-b);
+    const median=finite.length?quantile(finite,.5):0;
+    centered=values.map(v=>Number.isFinite(v)?v-median:null);
+    centeredPolarizations.set(values,centered);
+  }
+  return centered;
+}
 function drawSpectrum(data){
   const view=spectrumView();
   app.spectrumData=data;
   const c=$('#spectrum'),{ctx,w,h,dpr}=fitCanvas(c),p=plotRect(c);
   ctx.fillStyle='#090e14';ctx.fillRect(0,0,w,h);
   if(app.drag?.kind==='spectrum-range'){
-    const left=Math.min(app.drag.start.x,app.drag.now.x);
-    ctx.fillStyle=app.drag.mark?'#ff3d6670':'#57c7ff33';
-    ctx.fillRect(left,p.y,Math.abs(app.drag.now.x-app.drag.start.x),p.h);
+    const drag=app.drag,bounds=drag.bounds||view;
+    const left=Math.max(bounds.f0,Math.min(drag.start.f,drag.now.f));
+    const right=Math.min(bounds.f1,Math.max(drag.start.f,drag.now.f));
+    const scale=p.w/(view.f1-view.f0);
+    ctx.fillStyle=drag.mark?'#ff3d6670':'#57c7ff33';
+    if(right>left)ctx.fillRect(p.x+(left-view.f0)*scale,p.y,(right-left)*scale,p.h);
   }
   const single=$('#viewMode').value==='single';
   const matchingGroup=data.group_key===app.state.group.key;
@@ -1014,7 +1049,12 @@ function drawSpectrum(data){
     active=active&&active.revision===app.state.spectrum_revision&&extraction.result?
       {...extraction.result,frequency:data.frequency.slice(left,left+extraction.result.pol0.length),selected_ready:true}:null;
   }
-  const scope=JSON.stringify([app.state.group.key,single?$('#beamSelect').value:'mean',source,
+  const subtractMedian=$('#spectrumMedian').checked;
+  if(subtractMedian){
+    if(active)active={...active,pol0:centeredSpectrum(active.pol0),pol1:centeredSpectrum(active.pol1)};
+    if(reference)reference={...reference,pol0:centeredSpectrum(reference.pol0),pol1:centeredSpectrum(reference.pol1)};
+  }
+  const scope=JSON.stringify([subtractMedian,app.state.group.key,single?$('#beamSelect').value:'mean',source,
     extraction.key,!!extraction.result,$('#overlayAll').checked]);
   const legend=$('#spectrumLegend');
   legend.innerHTML=(reference?(subset?'<span>淡虚线 · 全部 record</span>':'<span>淡虚线 · 19-beam Mean</span>'):'')+
@@ -1232,9 +1272,9 @@ function setMode(mode){
   if(mode!=='inspect'&&extraction.source!=='all')selectSource('all');
   const inspect=mode==='inspect';
   $('.gesture-hint').hidden=inspect;
-  $('#spectrum').title=inspect?'横拖选择频段，滚轮缩放频率':'单击定位频率，左右拖选放大频段，Shift + 滚轮缩放频率，Shift + 拖选标记频段';
+  $('#spectrum').title=inspect?'横拖选择频段，Shift + 横拖在原选区内标记，滚轮缩放频率':'单击定位频率，左右拖选放大频段，Shift + 滚轮缩放频率，Shift + 拖选标记频段';
   app.mode=mode;selectRegion(null);document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));
-  const labels={select:'选中 · 点击人工标记；重叠处重复点击切换，方向键移动，Esc 删除',frequency:'频率标记',time:'时间标记',box:'矩形标记',delete:'框删 · 在瀑布图拖框删除相交的标记',pan:'平移',inspect:'查看 · 单击选起点，Shift + 单击选终点，拖选抽谱；滚轮缩放频率，时间谱滚轮或瀑布图 Shift + 滚轮缩放 record', 'zoom-frequency':'拖选频率放大（不修改 mask）','zoom-time':'拖选时间放大（不修改 mask）'};
+  const labels={select:'选中 · 点击人工标记；重叠处重复点击切换，方向键移动，Esc 删除',frequency:'频率标记',time:'时间标记',box:'矩形标记',delete:'框删 · 在瀑布图拖框删除相交的标记',pan:'平移',inspect:'查看 · 单击选起点，Shift + 单击选终点，拖选抽谱；Mean K 谱上 Shift + 横拖标记选区内频段；滚轮缩放频率，时间谱滚轮或瀑布图 Shift + 滚轮缩放 record', 'zoom-frequency':'拖选频率放大（不修改 mask）','zoom-time':'拖选时间放大（不修改 mask）'};
   $('#modeHint').textContent=`当前模式：${labels[mode]||mode}`;
 }
 document.querySelectorAll('[data-mode]').forEach(button=>button.onclick=()=>{
@@ -1254,7 +1294,7 @@ async function changeDataView(){
 $('#viewMode').onchange=changeDataView;$('#beamSelect').onchange=changeDataView;
 $('#undo').onclick=()=>action({action:'undo'}).catch(()=>{});
 let nfileNavigationPending=false;
-async function navigateNfile(targetIndex){
+async function navigateNfile(targetIndex,saved=null){
   if(nfileNavigationPending||app.scopePending||!app.state||app.state.busy)return;
   nfileNavigationPending=true;
   app.scopePending=true;
@@ -1264,6 +1304,7 @@ async function navigateNfile(targetIndex){
     if(!response.ok)throw Error('读取当前标注状态失败，请重试。');
     const state=await response.json();
     if(state.busy||state.group.key!==app.state.group.key||targetIndex===state.index||targetIndex<0||targetIndex>=state.group_count)return;
+    if(saved&&(state.dirty||state.revision!==saved.revision||state.group.key!==saved.group.key))return;
     const target=state.groups[targetIndex];
     if(state.dirty&&!confirm(`当前 nfile ${state.group.serial} 有未保存的修改（包含所有 beam）。\n确认丢弃这些修改并打开 nfile ${target.serial}？\n选择“取消”可继续当前标注。`))return;
     const latestResponse=await fetch('/api/state',{cache:'no-store'});
@@ -1339,7 +1380,22 @@ function showSaveConfirmation(summary){
 $('#save').onclick=async()=>{try{const d=await action({action:'save_summary'});showSaveConfirmation(d.summary)}catch{}};
 function closeSaveConfirmation(){if(app.state?.busy||$('#confirmSave').disabled)return;$('#saveConfirm').hidden=true;$('#save').focus()}
 $('#cancelSave').onclick=closeSaveConfirmation;
-$('#confirmSave').onclick=async()=>{const b=$('#confirmSave');b.disabled=true;b.textContent='正在保存…';$('#saveProgress').hidden=false;updateProgress({phase:'saving',message:''});try{const d=await action({action:'save'});$('#saveConfirm').hidden=true;toast(`已保存 JSON + ${Math.max(0,d.paths.length-1)} 个 beam NPZ`);$('#save').focus()}catch{}finally{b.disabled=false;b.textContent='确认并保存 (Enter / S)';$('#saveProgress').hidden=true}};
+$('#confirmSave').onclick=async()=>{
+  const b=$('#confirmSave'),key=app.state.group.key;
+  b.disabled=true;b.textContent='正在保存…';$('#saveProgress').hidden=false;
+  updateProgress({phase:'saving',message:''});
+  try{
+    const d=await action({action:'save'});
+    $('#saveConfirm').hidden=true;
+    toast(`已保存 JSON + ${Math.max(0,d.paths.length-1)} 个 beam NPZ`);
+    $('#save').focus();
+    if($('#advanceAfterSave').checked&&d.state.group.key===key&&d.state.index+1<d.state.group_count){
+      await navigateNfile(d.state.index+1,d.state);
+    }
+  }catch{}finally{
+    b.disabled=false;b.textContent='确认并保存 (Enter / S)';$('#saveProgress').hidden=true;
+  }
+};
 $('#contrast').onclick=()=>{app.contrast=(app.contrast+1)%4;app.colorRanges=[null,null];$('#contrast').textContent=`对比度 ${app.contrast+1}/4`;renderAll()};
 function syncColors(){
   const range=[Math.min(...app.autoLimits.map(r=>r[0])),Math.max(...app.autoLimits.map(r=>r[1]))];
@@ -1368,14 +1424,9 @@ function showColorFocus(pol,handle){
   const range=colorbarValues(pol).selected;
   $('#coord').textContent=`Pol ${pol} · ${handle==='hi'?'色阶上限':'色阶下限'} ${Number(range[handle==='hi'?1:0].toPrecision(7))} K · ↑ ↓ 微调`;
 }
-function adjustColorLimit(pol,handle,value){
-  const {selected,step}=colorbarValues(pol),range=[...selected],i=handle==='hi'?1:0;
-  const gap=Math.min(selected[1]-selected[0],step);
-  range[i]=i===1?Math.max(value,range[0]+gap):Math.min(value,range[1]-gap);
-  if(!Number.isFinite(range[i])||range[i]===selected[i])return false;
+function setColorRange(pol,range){
   app.colorRanges[pol]=range;
   if($('#linkColors').checked)app.colorRanges[1-pol]=[...range];
-  showColorFocus(pol,handle);
   // Keep the last bitmap visible until the recolored image arrives.
   const key=currentImageKey();
   for(let i=0;i<2;i++)if(app.images[i]){
@@ -1384,6 +1435,37 @@ function adjustColorLimit(pol,handle,value){
   }
   requestLocalDraw();return true;
 }
+function adjustColorLimit(pol,handle,value){
+  const {selected}=colorbarValues(pol),range=[...selected],i=handle==='hi'?1:0;
+  const drag=app.colorDrag;
+  const resolution=drag?(drag.base[1]-drag.base[0])/1000:0;
+  const gap=Math.min(selected[1]-selected[0],Math.max(Number.MIN_VALUE,
+    Math.abs(range[1-i])*Number.EPSILON,resolution));
+  range[i]=i===1?Math.max(value,range[0]+gap):Math.min(value,range[1]-gap);
+  if(!Number.isFinite(range[i])||range[1]<=range[0]||range[i]===selected[i])return false;
+  setColorRange(pol,range);showColorFocus(pol,handle);return true;
+}
+function fillColorInputs(){
+  const range=colorbarValues(Number($('#colorPol').value)).selected;
+  $('#colorLow').value=range[0];$('#colorHigh').value=range[1];
+  $('#colorHigh').setCustomValidity('');
+}
+$('#colorNumbers').onclick=()=>{
+  const linked=$('#linkColors').checked;
+  $('#colorPol').disabled=linked;$('#colorLinked').hidden=!linked;
+  fillColorInputs();$('#displayOptions').open=false;$('#colorDialog').showModal();$('#colorLow').focus();
+};
+$('#colorPol').onchange=fillColorInputs;
+$('#colorForm').oninput=()=>$('#colorHigh').setCustomValidity('');
+$('#colorCancel').onclick=()=>$('#colorDialog').close();
+$('#colorForm').onsubmit=e=>{
+  e.preventDefault();
+  const lo=$('#colorLow').valueAsNumber,hi=$('#colorHigh').valueAsNumber;
+  if(!Number.isFinite(hi-lo)||!(hi>lo)){
+    $('#colorHigh').setCustomValidity('请输入有限数值，上限须大于下限。');$('#colorHigh').reportValidity();return;
+  }
+  setColorRange(Number($('#colorPol').value),[lo,hi]);$('#colorDialog').close();renderAll();
+};
 function updateColorDrag(c,event,pol){
   const drag=app.colorDrag;
   if(!drag||drag.pol!==pol||drag.id!==event.pointerId)return false;
@@ -1391,7 +1473,7 @@ function updateColorDrag(c,event,pol){
   if(!drag.moved&&Math.abs(dy)<2)return true;
   drag.moved=true;
   const value=drag.startValue+dy*drag.unitsPerPixel;
-  adjustColorLimit(pol,drag.handle,Math.max(drag.base[0],Math.min(drag.base[1],value)));
+  adjustColorLimit(pol,drag.handle,value);
   return true;
 }
 function clearColorFocus(){
@@ -1517,6 +1599,19 @@ function nearestSpectrumPol(point){
   }
   return closest;
 }
+function inspectionMaskBounds(){
+  const r=extraction.region,frequencies=app.spectrumData?.frequency;
+  if(!extraction.result||!frequencies||app.spectrumData.group_key!==app.state.group.key)return null;
+  if(extraction.source==='record'&&app.referenceRecord!==null){
+    return {t0:app.referenceRecord,t1:app.referenceRecord+1,f0:frequencies[0],f1:frequencies.at(-1)};
+  }
+  if(extraction.source!=='region'||!r)return null;
+  // Use the edges of the originally selected bins, even in the full-band preview.
+  const left=r.boxLeft,right=r.boxRight;
+  return {t0:r.first,t1:r.stop,
+    f0:left===0?frequencies[0]:(frequencies[left-1]+frequencies[left])/2,
+    f1:right===frequencies.length?frequencies.at(-1):(frequencies[right-1]+frequencies[right])/2};
+}
 function markLabel(drag){
   const scope=app.state.view_mode==='mean'?'Mean':app.state.selected_beam;
   return scope+' · '+(drag.both?'双偏振':'Pol '+drag.pol)+' · ';
@@ -1537,13 +1632,15 @@ spectrumCanvas.addEventListener('pointerdown',e=>{
   if(e.button!==0||app.drag||app.profileDrag||!app.state?.ready||app.state.busy||app.scopePending||!$('#saveConfirm').hidden)return;
   const start=spectrumPoint(e);
   if(!start.inside)return;
-  const mark=app.mode!=='inspect'&&e.shiftKey,both=$('#both').checked;
+  const mark=e.shiftKey,both=$('#both').checked;
+  const bounds=mark&&app.mode==='inspect'?inspectionMaskBounds():null;
+  if(mark&&app.mode==='inspect'&&!bounds){toast('请先选中 record 或区域并等待平均谱载入。');return}
   const pol=mark&&!both?nearestSpectrumPol(start):0;
   if(pol===null){toast('请从可见的偏振实线开始拖动，或勾选「双偏振」。');return}
   e.preventDefault();
   spectrumCanvas.focus({preventScroll:true});
   spectrumCanvas.setPointerCapture(e.pointerId);
-  app.drag={kind:'spectrum-range',pointerId:e.pointerId,start,now:start,mark,both,pol};
+  app.drag={kind:'spectrum-range',pointerId:e.pointerId,start,now:start,mark,both,pol,bounds};
   if(mark)$('#coord').textContent=markLabel(app.drag)+'拖选频段';
 });
 spectrumCanvas.addEventListener('pointermove',e=>{
@@ -1563,6 +1660,13 @@ spectrumCanvas.addEventListener('pointerup',async e=>{
   app.drag=null;
   const end=spectrumPoint(e);
   if(Math.abs(end.x-drag.start.x)>3*plotRect(spectrumCanvas).dpr){
+    if(drag.bounds){
+      const b=drag.bounds,f0=Math.max(b.f0,Math.min(drag.start.f,end.f)),f1=Math.min(b.f1,Math.max(drag.start.f,end.f));
+      requestLocalDraw();
+      if(f1<=f0){toast('拖选频段位于原选区之外。');return}
+      try{await action({action:'edit',mode:'box',pol:drag.pol,both:drag.both,f0,f1,t0:b.t0,t1:b.t1})}catch{}
+      return;
+    }
     if(app.mode==='inspect'){
       let {t0,t1}=app.view;
       if(extraction.source==='record'){t0=app.referenceRecord;t1=t0+1}
@@ -1661,6 +1765,15 @@ function setSidebarCollapsed(collapsed,save=true){
 }
 function setSpectrumShare(value,save=true){const share=Math.max(18,Math.min(40,Number(value)||24));document.documentElement.style.setProperty('--spectrum-share',`${share}%`);$('#spectrumShare').value=String(share);$('#spectrumShareValue').textContent=`${share}%`;if(save)storePreference('crafts.spectrumShare',share)}
 function initLayout(){
+  const median=$('#spectrumMedian');
+  median.checked=storedPreference('crafts.spectrumMedian','1')==='1';
+  median.onchange=()=>{
+    storePreference('crafts.spectrumMedian',median.checked?'1':'0');
+    if(app.spectrumData)drawSpectrum(app.spectrumData);
+  };
+  const advance=$('#advanceAfterSave');
+  advance.checked=storedPreference('crafts.advanceAfterSave','1')==='1';
+  advance.onchange=()=>storePreference('crafts.advanceAfterSave',advance.checked?'1':'0');
   setSidebarWidth(storedPreference('crafts.sidebarWidth',280),false);setSpectrumShare(storedPreference('crafts.spectrumShare',24),false);
   const saved=storedPreference('crafts.sidebarCollapsed',null);app.sidebarUserChoice=saved!==null;setSidebarCollapsed(saved===null?innerWidth<980:saved==='1',false);
   $('#toggleSidebar').onclick=()=>setSidebarCollapsed(!document.body.classList.contains('sidebar-collapsed'));
@@ -1681,12 +1794,13 @@ const shortcutControls={
   '[':'#prevBeam',']':'#nextBeam',o:'#applyAuto',v:'#showAuto',m:'#showManual',a:'#both',
   e:'[data-mode="select"]',w:'[data-mode="inspect"]',f:'[data-mode="frequency"]',t:'[data-mode="time"]',c:'[data-mode="box"]',
   d:'[data-mode="delete"]',g:'[data-mode="pan"]',q:'#undo',s:'#save',l:'#savedInfo',
-  '0':'#reset',',':'#displayOptions > summary'
+  'Shift+[':'#prev','Shift+]':'#next','0':'#reset',',':'#displayOptions > summary'
 };
 for(const [key,selector] of Object.entries(shortcutControls)){
   const el=$(selector),label=el.labels?.[0]||el,badge=document.createElement('kbd');
-  badge.textContent=key.toUpperCase();badge.setAttribute('aria-hidden','true');
-  el.setAttribute('aria-keyshortcuts',key.toUpperCase());label.append(badge);
+  const name=key.length===1?key.toUpperCase():key;
+  badge.textContent=name;badge.setAttribute('aria-hidden','true');
+  el.setAttribute('aria-keyshortcuts',name);label.append(badge);
 }
 addEventListener('keydown',e=>{
   if(!$('#saveConfirm').hidden){
@@ -1706,7 +1820,13 @@ addEventListener('keydown',e=>{
       e.preventDefault();app.drag=null;app.profileDrag=null;if(app.colorDrag?.moved)renderAll();app.colorDrag=null;requestLocalDraw();return;
     }
   }
-  if(!app.state?.ready||app.state.busy||app.scopePending||e.shiftKey||app.drag||app.profileDrag||app.colorDrag||document.querySelector('dialog[open]'))return;
+  if(!app.state?.ready||app.state.busy||app.scopePending||app.drag||app.profileDrag||app.colorDrag||document.querySelector('dialog[open]'))return;
+  let shortcut=e.key.toLowerCase();
+  if(e.shiftKey){
+    if(e.code==='BracketRight'||e.key==='}'||e.key===']')shortcut='Shift+]';
+    else if(e.code==='BracketLeft'||e.key==='{'||e.key==='[')shortcut='Shift+[';
+    else return;
+  }
   const focus=app.colorFocus;
   if(focus&&e.target===canvases[focus.pol]&&['ArrowUp','ArrowDown'].includes(e.key)){
     e.preventDefault();
@@ -1720,7 +1840,7 @@ addEventListener('keydown',e=>{
   }
   if(moveHoveredGuide(e.key)){e.preventDefault();return}
   if(e.repeat)return;
-  const selector=shortcutControls[e.key.toLowerCase()];
+  const selector=shortcutControls[shortcut];
   if(typeof selector!=='string')return;
   const target=$(selector);if(target.disabled)return;
   e.preventDefault();

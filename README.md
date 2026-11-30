@@ -100,7 +100,7 @@ python crafts_tod_visual_mask.py 2 --input-dir /path/to/stripe \
 
 ## Controls
 
-The native browser UI (1.14.0) supports record and channel guide lines, vertical
+The native browser UI (1.16.0) supports record and channel guide lines, vertical
 full-band time profiles, per-beam and per-file timers, and selectable save
 directories. Use `F/T/C` for frequency, time, and box masks, `W` to inspect spectra, and `E` to select a region.
 Press `D` to delete the selected region or enter drag-to-delete mode. Use `Q` to undo and `[/]` for adjacent beams. See the [browser guide](docs/USER_GUIDE_CN.md).
@@ -175,6 +175,12 @@ python -m pytest -q test_crafts_tod_mask.py
 ```
 
 ## Update Log
+
+### 2026-11-30 — Native web UI 1.16.0
+
+- The Mean K spectrum subtracts each curve’s own median by default. Turn this off in display settings for absolute temperatures. Zooming preserves the baseline.
+- Shift-drag the inspected spectrum to flag a band within the original record and frequency selection. Dual-polarization editing starts enabled.
+- Shift + [ and Shift + ] navigate nfiles. Successful saves advance to the next file by default. Display settings also support manual color limits in K and finer adjustments for narrow ranges.
 
 ### 2026-11-29 — Native web UI 1.14.0
 
