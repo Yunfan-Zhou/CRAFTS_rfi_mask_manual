@@ -21,6 +21,7 @@ FILENAME_RE = re.compile(
 )
 MASK_FORMAT = "crafts-tod-manual-mask-v2"
 BEAM_MASK_SCHEMA_VERSION = "CRAFTS_MANUAL_RFI_MASK_V1"
+STAGE_MASK_SCHEMA_VERSION = "CRAFTS_MANUAL_RFI_STAGE_MASK_V1"
 AUTHORING_SCOPE_SCHEMA = "global-plus-per-beam-v1"
 EXPECTED_BEAMS = tuple(f"M{index:02d}" for index in range(1, 20))
 AUTO_LAYER_NAMES = ("one_channel", "sat1380")
@@ -34,6 +35,7 @@ class TodFile:
     window: str
     serial: str
     tail: str
+    native_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -43,10 +45,11 @@ class TodGroup:
     window: str
     tail: str
     files: tuple[TodFile, ...]
+    stage: str = "T"
 
     @property
     def key(self) -> str:
-        return f"{self.scan_name}__{self.window}__{self.serial}__T"
+        return f"{self.scan_name}__{self.window}__{self.serial}__{self.stage}"
 
     @property
     def beams(self) -> tuple[str, ...]:
@@ -103,6 +106,9 @@ class MaskDocument:
 
     shared_regions: list[SharedRegion] = field(default_factory=list)
     beam_quality_labels: dict[str, int] = field(default_factory=dict)
+    stage_identity: str = ""
+    reviewed_beams: list[str] = field(default_factory=list)
+    beam_identities: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def empty(cls, group: TodGroup) -> "MaskDocument":
@@ -110,7 +116,7 @@ class MaskDocument:
             scan_name=group.scan_name,
             serial=group.serial,
             window=group.window,
-            stage="T",
+            stage=group.stage,
             beam_files={item.beam: str(item.path.resolve()) for item in group.files},
             beam_polarizations={
                 item.beam: [PolarizationMask(), PolarizationMask()]
@@ -151,6 +157,8 @@ class SingleBeamTod:
     union_mask: np.ndarray
     auto_mask_files: dict[str, str]
     warnings: list[str]
+    layers: dict[str, np.ndarray] = field(default_factory=dict)
+    overlay: np.ndarray | None = None
 
 
 def parse_tod_filename(path: str | Path) -> TodFile | None:
@@ -199,7 +207,7 @@ def mask_path(mask_dir: str | Path, group: TodGroup) -> Path:
     safe_scan = re.sub(r"[^A-Za-z0-9+_.-]+", "_", group.scan_name)
     safe_window = re.sub(r"[^A-Za-z0-9+_.-]+", "_", group.window)
     return Path(mask_dir) / (
-        f"{safe_scan}_{safe_window}_{group.serial}_T_manual_mask.json"
+        f"{safe_scan}_{safe_window}_{group.serial}_{group.stage}_manual_mask.json"
     )
 
 
@@ -309,6 +317,8 @@ def save_mask_document(path: str | Path, document: MaskDocument) -> None:
     normalize_document(document)
     temporary = path.with_suffix(path.suffix + ".tmp")
     fields = asdict(document)
+    if document.stage == "T":
+        fields.pop("stage_identity")
     if not document.shared_regions:
         fields.pop("shared_regions")
     temporary.write_text(json.dumps(fields, indent=2) + "\n", encoding="utf-8")
@@ -337,12 +347,16 @@ def load_mask_document(path: str | Path, group: TodGroup) -> MaskDocument:
         document.scan_name != group.scan_name
         or document.serial != group.serial
         or document.window != group.window
-        or document.stage != "T"
+        or document.stage != group.stage
     ):
         raise ValueError(f"Mask file {path} does not match {group.key}")
-    document.beam_files = {
+    if document.done and not document.reviewed_beams:
+        document.reviewed_beams = sorted(document.beam_files or group.beams)
+    if group.stage != "T" and not document.beam_identities and document.beam_files != {
         item.beam: str(item.path.resolve()) for item in group.files
-    }
+    }:
+        raise ValueError(f"标注来源目录与当前 {group.stage} 文件不一致，请核对来源或另选目录")
+    document.beam_files.update({item.beam: str(item.path.resolve()) for item in group.files})
     return normalize_document(document)
 
 
@@ -360,7 +374,8 @@ def _select_hdus(hdul: fits.HDUList) -> tuple[int, int, int]:
     tod_candidates = [item for item in arrays if np.ndim(item[2]) == 3]
     if not tod_candidates:
         raise ValueError("No three-dimensional TOD image was found")
-    tod_index, _, tod = max(tod_candidates, key=lambda item: np.size(item[2]))
+    flux = [item for item in tod_candidates if hdul[item[0]].name.upper() == "FLUX"]
+    tod_index, _, tod = max(flux or tod_candidates, key=lambda item: np.size(item[2]))
 
     one_dimensional = [item for item in arrays if np.ndim(item[2]) == 1]
     frequency = next(
@@ -607,6 +622,7 @@ def load_beam_averaged_tod_with_auto_masks(
     *,
     require_all_masks: bool = False,
     allow_short_tail: bool = False,
+    layer_selector: Callable | None = None,
     beam_manual_layers: dict[str, list[PolarizationMask]] | None = None,
 ) -> BeamAveragedTod:
     """Average 19 beams before/after each beam's science-RFI mask union."""
@@ -637,7 +653,7 @@ def load_beam_averaged_tod_with_auto_masks(
             for layer in (beam_manual_layers or {}).get(item.beam, [])
         ]
         layers, files, layer_warnings = load_auto_mask_layers(
-            item.path,
+            item.native_path or item.path,
             directories,
             frequency,
             native_mjd,
@@ -647,9 +663,17 @@ def load_beam_averaged_tod_with_auto_masks(
         source_files[item.beam] = files
         warnings.extend(layer_warnings)
         union = np.zeros(native_shape, dtype=bool)
+        enabled = layers.keys()
+        if layer_selector is not None:
+            layers, enabled = layer_selector(item, frequency, native_mjd, layers)
+            for name in layers:
+                if name not in layer_counts:
+                    layer_counts[name] = np.zeros(output_shape, dtype=np.uint8)
+                    available[name] = 0
         for name, mask in layers.items():
             layer_counts[name][:records] += mask
-            union |= mask
+            if name in enabled:
+                union |= mask
             available[name] += 1
         union_count[:records] += union
 
@@ -708,7 +732,7 @@ def load_single_beam_tod_with_auto_masks(
     source_axes = _tod_axes(source_shape, len(mjd), len(frequency))
     output_shape = (len(mjd), len(frequency), 2)
     layers, files, warnings = load_auto_mask_layers(
-        item.path,
+        item.native_path or item.path,
         directories,
         frequency,
         mjd,
@@ -730,7 +754,8 @@ def load_single_beam_tod_with_auto_masks(
                 canonical[start:stop, :, :2], dtype=np.float32
             )
 
-    if frequency[0] > frequency[-1]:
+    reverse = frequency[0] > frequency[-1]
+    if reverse:
         frequency = frequency[::-1].copy()
         raw_values = raw_values[:, ::-1, :].copy()
         union = union[:, ::-1, :].copy()
@@ -750,6 +775,8 @@ def load_single_beam_tod_with_auto_masks(
         mjd=mjd,
         raw=raw_values,
         union_mask=union,
+        layers={k: np.pad(v[:, ::-1] if reverse else v, ((0,len(mjd)-len(v)),(0,0),(0,0)))
+                if len(mjd) != len(v) else (v[:, ::-1] if reverse else v) for k,v in layers.items()},
         auto_mask_files=files,
         warnings=warnings,
     )
@@ -906,6 +933,14 @@ def mask_document_region_summary(document: MaskDocument) -> dict[str, object]:
     }
 
 
+def file_digest(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def save_beam_mask_products(
     mask_dir: str | Path,
     *,
@@ -918,6 +953,8 @@ def save_beam_mask_products(
     progress: Callable[[int, int], None] | None = None,
 ) -> list[Path]:
     """Write one manual-only, exact-grid mask product for each input beam."""
+    if document.stage != group.stage or (group.stage != "T" and not document.stage_identity):
+        raise ValueError("保存阶段与当前文件不一致")
     global_manual = np.stack(
         [
             build_mask(frequency_mhz, len(mjd), document, polarization)
@@ -988,7 +1025,14 @@ def save_beam_mask_products(
                 source_json=np.asarray(str(json_path)),
                 source_json_sha256=np.asarray(json_sha256),
                 format=np.asarray(MASK_FORMAT),
-                schema_version=np.asarray(BEAM_MASK_SCHEMA_VERSION),
+                schema_version=np.asarray(BEAM_MASK_SCHEMA_VERSION if group.stage == "T"
+                                          else STAGE_MASK_SCHEMA_VERSION),
+                **({} if group.stage == "T" else dict(
+                    stage=np.asarray(group.stage),
+                    native_input_file=np.asarray(item.native_path.name),
+                    stage_identity=np.asarray(document.stage_identity),
+                    input_sha256=np.asarray(file_digest(item.path)),
+                )),
             )
         temporary.replace(target)
         output_paths.append(target)
