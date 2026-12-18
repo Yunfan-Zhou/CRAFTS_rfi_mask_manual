@@ -2,8 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="application-version" content="manual-rfi-ui-1.16.0">
-<title>CRAFTS Manual RFI Mask</title>
+<meta name="application-version" content="manual-rfi-ui-1.23.0">
+<title>CRAFTS TOD Inspector</title>
 <style>
 :root {
   color-scheme: dark;
@@ -283,11 +283,43 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
  .toolbar .display-popover{right:0;left:auto;max-width:100%}
  .toolbar .auto-controls{flex-wrap:wrap}
 }
+.side{overflow:auto;grid-template-rows:auto auto minmax(150px,1fr)}
+#layers{display:grid;grid-template-columns:minmax(0,1fr) 35px 35px;align-items:center;color:var(--muted);font-size:11px;gap:3px}
+#layers input{justify-self:center;accent-color:var(--accent)}
+#layers span:nth-child(-n+3){text-align:center;color:var(--text)}
+#layers span:first-child{text-align:left}
+.tod-row,#stages{display:flex;align-items:center;gap:5px;min-width:0}
+.tod-row{padding:0 0 6px;overflow:auto}
+.tod-row button,.tod-row select,#showAll,#hideAll{min-height:25px;padding:2px 7px;font-size:11px}
+#stages{flex-shrink:0}#stages select{max-width:132px}#stages select.active{border-color:var(--accent);color:var(--accent)}
+#fileLabel,#pairA,#pairB{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;min-width:65px;color:#a4bed6;font:11px ui-monospace,monospace}
+#pairA,#pairB{max-width:26%}#pairStages{max-width:175px}
+#todPicker{width:min(880px,96vw);max-height:88vh;padding:16px;background:#121c29;color:var(--text);border:1px solid #405873;border-radius:12px}
+#todPicker::backdrop{background:#030915b8}#todPicker input,#todRoots{flex:1;min-width:0;width:100%;background:#0b121c;color:var(--text);border:1px solid var(--line);border-radius:5px;padding:7px}
+#todList{display:grid;gap:3px;overflow:auto;max-height:50vh;margin-top:6px}
+#todList button{text-align:left;white-space:normal;overflow-wrap:anywhere}
+#stageTitle{white-space:nowrap;color:var(--accent)}
+#stageTitle[title]{cursor:help}
+.tod-caption{color:var(--muted);font-size:11px;line-height:1.55}
+#smoothSummary,#smoothTime{font-size:11px;white-space:nowrap;color:#86d8ff}
+#smoothTime{color:var(--muted);font-variant-numeric:tabular-nums}
+#smoothDialog{color:var(--text);background:#111c29;border:1px solid #405873;border-radius:12px;padding:19px;width:min(510px,94vw);max-height:90vh;overflow:auto}
+#smoothDialog::backdrop{background:#030915b8}
+#smoothDialog h2{font-size:16px;margin:0}
+#smoothForm{display:grid;gap:13px}
+#smoothDialog .sm-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#smoothDialog .sm-block{display:grid;grid-template-columns:1fr 80px 1fr;gap:8px;align-items:center}
+#smoothDialog input[type=number]{width:100%;background:#0b121c;color:var(--text);border:1px solid #425a72;border-radius:5px;padding:7px}
+#smoothDialog output{color:#81d4ff;font-variant-numeric:tabular-nums}
+#smoothGain{background:#0a141d;padding:10px;border-radius:6px;color:#b8e8ff;line-height:1.7}
+#smoothDialog .sm-note{color:var(--muted);line-height:1.65}
+#smoothDialog label{cursor:pointer}
 </style>
 </head>
 <body>
 <header class="app-header">
-  <div class="brand">CRAFTS Manual RFI Mask</div>
+  <div class="brand">CRAFTS TOD</div>
+  <strong id="stageTitle">查看与标注</strong>
   <span id="badge" class="badge loading">starting</span>
   <div id="group" class="group">等待服务器…</div>
   <div class="review-timers" title="累计当前标签页可见且数据就绪的时间，包含看图时间">
@@ -301,6 +333,18 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
 <div class="layout">
   <main class="main" aria-label="RFI 标注工作区">
     <div class="toolbar">
+      <div class="tod-row">
+        <button id="toViewer">打开文件</button><span id="stages"></span>
+        <button id="compare">对比</button>
+        <button id="smoothToggle" aria-pressed="false">Smooth</button>
+        <button id="smoothSetup" aria-haspopup="dialog" title="设置平滑方式、宽度和显示范围">平滑设置</button>
+        <span id="smoothSummary"></span><span id="smoothTime" title="本次切换至预览就绪耗时"></span><span id="fileLabel"></span>
+      </div>
+      <div class="tod-row" id="pairRow" hidden>
+        <span id="pairA"></span><select id="pairStages" aria-label="对比阶段"></select><button id="pairB">选择 B</button>
+        <button id="seeA">A</button><button id="seeB">B</button><button id="difference">A − B</button>
+        <button id="stack">上下对比</button><select id="comparePol" aria-label="对比偏振"><option value="0">Pol 0</option><option value="1">Pol 1</option></select>
+      </div>
       <div class="toolbar-row toolbar-primary">
         <div class="control-group view-controls">
           <label class="view-choice" for="viewMode">查看</label>
@@ -320,6 +364,7 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
           <label class="check" title="按当前公共层及各 beam 的手动标记剔除样本，再计算 19-beam Mean"><input id="applyManualMean" type="checkbox">Mean 应用手动 mask</label>
           <label class="check"><input id="showAuto" type="checkbox" checked>显示自动标记</label>
           <label class="check" title="显示或隐藏两幅瀑布图上的手动 mask 区域"><input id="showManual" type="checkbox" checked>显示手动标记</label>
+          <label class="check" id="upstreamControl" hidden title="显示上游已保存的区域。右侧图层可选统计剔除，不写入本层。"><input id="showUpstream" type="checkbox" checked><span id="upstreamText">上游只读</span></label>
           <label class="check"><input id="both" type="checkbox" checked>双偏振</label>
         </div>
         <div class="control-group save-controls">
@@ -330,7 +375,7 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
         <div class="control-group edit-controls" aria-label="标记工具">
           <span class="group-label">标记</span>
           <button data-mode="inspect" title="单击选 record，Shift + 单击选连续区间，拖选查看平均谱">查看</button>
-          <button data-mode="frequency" class="active">频率</button>
+          <button data-mode="frequency">频率</button>
           <button data-mode="time">时间</button>
           <button data-mode="box">矩形</button>
           <button data-mode="select" title="点选人工区域，方向键移动，Esc 删除；重复点击切换重叠区域">选中</button>
@@ -355,6 +400,7 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
         <details id="displayOptions" class="display-options">
           <summary>显示设置</summary>
           <div class="display-popover">
+            <div class="display-row"><a href="/tod?advanced=1" style="color:var(--accent)" target="_blank" rel="noopener">分块查看与 CSV / PNG 导出 ↗</a></div>
             <div class="display-row">
               <label><input id="advanceAfterSave" type="checkbox" checked>保存成功后打开下一个 nfile</label>
             </div>
@@ -418,7 +464,7 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
             </div>
           </div>
         </details>
-        <div class="control-group entry-controls" aria-label="nfile 导航"><button id="prev">上一个 nfile</button><button id="next">下一个 nfile</button><select id="nfileSelect" aria-label="选择 nfile" title="直接选择 nfile"></select></div>
+        <div class="control-group entry-controls" aria-label="nfile 导航"><button id="quicklook" aria-haspopup="dialog">条带速览</button><button id="prev">上一个 nfile</button><button id="next">下一个 nfile</button><select id="nfileSelect" aria-label="选择 nfile" title="直接选择 nfile"></select></div>
       </div>
       <div class="interaction-strip">
         <span id="modeHint">当前模式：频率标记</span>
@@ -453,13 +499,18 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
   <aside id="taskSidebar" class="side" aria-label="任务状态和日志">
     <section>
       <div class="section-heading">当前任务</div>
-      <div class="save-panel"><strong>人工标注 · 保存位置</strong><div id="saveLocation"></div><input id="dirInput" aria-label="服务器保存目录" placeholder="服务器目录或子目录名"><div><button id="applyDir">使用目录</button><button id="defaultDir">默认目录</button></div><small id="dirHint"></small><div id="lastSaved"></div></div>
-      <div id="summary" class="status">连接服务器中…</div>
+      <div class="save-panel"><strong id="saveLayer">人工标注 · 保存位置</strong><div id="saveLocation"></div><input id="dirInput" aria-label="服务器保存目录" placeholder="服务器目录或子目录名"><div><button id="applyDir">使用目录</button><button id="defaultDir">默认目录</button></div><small id="dirHint"></small><div id="lastSaved"></div></div>
+      <div id="summary" style="max-height:145px;overflow:auto" class="status">连接服务器中…</div>
     </section>
     <section>
+      <details open><summary>Mask 图层</summary>
+        <div id="layers"></div>
+        <button id="showAll">全部显示</button> <button id="hideAll">全部隐藏</button>
+        <p class="tod-caption">剔除用于谱线统计。自动层受顶部总开关控制。公共均值中逐束手动剔除由 Mean 开关控制。</p>
+      </details>
       <div class="legend">
         <span class="swatch" style="background:var(--manual)"></span><span>手动 mask（仅此内容会保存）</span>
-        <span class="swatch" style="background:var(--auto)"></span><span>OneChannel ∪ SAT1380 自动 mask</span>
+        <span class="swatch" style="background:var(--auto)"></span><span>已选自动 / 质量图层</span>
         <span class="swatch" style="background:var(--invalid)"></span><span id="invalidLegend">19 beams 均无有效值（NaN，不是负值）</span>
       </div>
     </section>
@@ -469,6 +520,29 @@ progress {width:min(120px,18vw);accent-color:#50c89a}
     </section>
   </aside>
 </div>
+<dialog id="smoothDialog" aria-labelledby="smoothHeading">
+  <form id="smoothForm">
+    <div class="sm-row"><h2 id="smoothHeading">Smooth · 平滑预览</h2><span class="spacer"></span><span class="sm-note">按住空格对照原始显示</span></div>
+    <div class="sm-row"><button type="button" data-sm="survey">驻波巡检 · 5 ch</button><button type="button" data-sm="long">约 1 MHz · 11 ch</button><button type="button" data-sm="map">时频条纹 · 5 × 5</button></div>
+    <div class="sm-row"><label>算法 <select id="smoothMethod"><option value="gaussian">Gaussian</option><option value="boxcar">Boxcar</option><option value="median">Median</option></select></label><span id="smoothWidthLabel"></span><span class="sm-note">1–31 奇数，1 为关闭</span></div>
+    <div class="sm-block">
+      <label for="smoothF">频率 · channel</label><input id="smoothF" type="number" min="1" max="31" step="2" required><output id="smoothMHz"></output>
+      <label for="smoothT">时间 · record</label><input id="smoothT" type="number" min="1" max="31" step="2" required><output id="smoothSeconds"></output>
+    </div>
+    <div class="sm-row"><label><input type="checkbox" id="sm_spectrum"> 底部频谱</label><label><input type="checkbox" id="sm_profile"> 右侧时间谱</label><label><input type="checkbox" id="sm_waterfall"> 双偏振瀑布图</label></div>
+    <label><input type="checkbox" id="sm_overlay"> 叠加淡色原始谱线</label>
+    <div id="smoothGain" role="status"></div>
+    <div class="sm-note">频谱沿频率平滑，时间谱沿 record 平滑。瀑布图可同时沿两轴平滑。沿用当前剔除设置，跳过无效样本并保留缺口。只改显示，标注仍对应原始网格。</div>
+    <div class="sm-row"><span class="spacer"></span><button type="button" id="smoothCancel">取消</button><button class="primary" id="smoothApply">应用并开启</button></div>
+  </form>
+</dialog>
+<dialog id="todPicker">
+  <div class="tod-row"><strong id="todHeading"></strong><span class="spacer"></span><button id="closePicker">关闭</button></div>
+  <div class="tod-row"><select id="todRoots" aria-label="观测目录"></select></div>
+  <div class="tod-row"><button id="todUp">上一级</button><input id="todPath" aria-label="服务器路径"><button id="todGo">打开</button></div>
+  <div class="tod-row"><input id="todSearch" placeholder="筛选文件，如 M01 0001 bpr" aria-label="筛选文件"><span id="todCount"></span></div>
+  <div id="todList"></div>
+</dialog>
 <dialog id="colorDialog">
   <form id="colorForm">
     <h2>瀑布图色阶</h2>
@@ -571,8 +645,8 @@ function colorbarHit(c,event,pol){
 }
 const regionFields=['frequency_ranges_mhz','time_ranges_records','boxes'];
 let selectedRegion=null, editingSelection=false;
-function visibleRegions(pol){
-  const s=app.state,doc=s.document,beam=s.view_mode==='single'?s.selected_beam:null;
+function visibleRegions(pol,doc=app.state.document){
+  const s=app.state,beam=s.view_mode==='single'?s.selected_beam:null;
   const refs=[];
   function add(scope,layer){
     if(!layer)return;
@@ -597,7 +671,7 @@ function syncDeleteButton(){
   button.querySelector('kbd').textContent=selected?'D / Esc':'D';
   button.title=selected?'删除高亮区域（D / Esc / Delete / Backspace），Q 撤销':'拖框删除相交的标记（D）';
   button.setAttribute('aria-keyshortcuts',selected?'D Escape Delete Backspace':'D');
-  button.disabled=editingSelection||app.scopePending||!app.state?.ready||app.state.busy;
+  button.disabled=app.state?.readonly||editingSelection||app.scopePending||!app.state?.ready||app.state.busy;
 }
 function selectRegion(ref){
   selectedRegion=ref;
@@ -642,7 +716,7 @@ function spectrumTick(v,step){const a=Math.abs(v);if(a>=10000||a>0&&a<.0001)retu
 function quantile(sorted,q){if(sorted.length===1)return sorted[0];const position=(sorted.length-1)*q,index=Math.floor(position),fraction=position-index;return sorted[index]+(sorted[Math.min(index+1,sorted.length-1)]-sorted[index])*fraction}
 function spectrumYLimits(sorted,mode){let lo,hi;if(mode==='full'){lo=sorted[0];hi=sorted[sorted.length-1]}else if(mode==='percentile'){lo=quantile(sorted,.005);hi=quantile(sorted,.995)}else{const q1=quantile(sorted,.25),q3=quantile(sorted,.75),iqr=q3-q1,strong=mode==='strong',fence=strong?1.5:2.5,tail=strong?.02:.01;lo=Math.max(quantile(sorted,tail),q1-fence*iqr);hi=Math.min(quantile(sorted,1-tail),q3+fence*iqr)}if(!(hi>lo)){const centre=Number.isFinite(lo)?lo:0,span=Math.max(1,Math.abs(centre)*.05);return[centre-span,centre+span]}const margin=(hi-lo)*.08;return[lo-margin,hi+margin]}
 function drawSpectrumAxis(ctx,p,h,lo=null,hi=null){const view=spectrumView();ctx.strokeStyle='#304257';ctx.lineWidth=p.dpr;ctx.strokeRect(p.x,p.y,p.w,p.h);ctx.font=`${11*p.dpr}px system-ui`;ctx.fillStyle='#91a3b7';ctx.textAlign='center';ctx.textBaseline='top';for(let i=0;i<=5;i++){const x=p.x+p.w*i/5,f=view.f0+(view.f1-view.f0)*i/5;ctx.beginPath();ctx.moveTo(x,p.y);ctx.lineTo(x,p.y+p.h);ctx.strokeStyle=i===0||i===5?'#304257':'#1b2837';ctx.stroke();ctx.fillText(nice(f,1),x,p.y+p.h+5*p.dpr)}if(lo!==null&&hi!==null){ctx.textAlign='right';ctx.textBaseline='middle';for(let i=0;i<=4;i++){const y=p.y+p.h*i/4,v=hi-(hi-lo)*i/4;ctx.fillText(spectrumTick(v,(hi-lo)/4),p.x-7*p.dpr,y)}ctx.save();ctx.translate(13*p.dpr,p.y+p.h/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText($('#spectrumMedian').checked?'Mean − median (K)':'Mean (K)',0,0,p.h);ctx.restore()}ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText('Frequency (MHz)',p.x+p.w/2,h-1*p.dpr)}
-const app={state:null,mode:'frequency',contrast:0,autoWidth:1,imageScaleIndex:2,spectrumYMode:'strong',view:null,drag:null,colorDrag:null,colorFocus:null,colorRanges:[null,null],autoLimits:[[0,1],[0,1]],renderSeq:0,spectrumRevision:-1,images:[null,null],imageViews:[null,null],imageKeys:[null,null],imageQuality:[null,null],limits:[[0,1],[0,1]],spectrumData:null,meanSpectrum:null,referenceFrequency:null,referenceRecord:null,profileDrag:null,profileLimits:null,dataEpoch:0,history:[],framePending:false,renderPending:false,renderRunning:false,renderTimer:null,settleTimer:null,renderQuality:'final',lastRenderStart:0,controllers:[],wheelActive:false,scopePending:false,scopeRequest:0,spectrumRequest:0,spectrumInFlight:false,spectrumPending:false,spectrumKey:null,sidebarUserChoice:false};
+const app={state:null,mode:'inspect',contrast:0,autoWidth:1,imageScaleIndex:2,spectrumYMode:'strong',view:null,drag:null,colorDrag:null,colorFocus:null,colorRanges:[null,null],autoLimits:[[0,1],[0,1]],renderSeq:0,spectrumRevision:-1,images:[null,null],imageViews:[null,null],imageKeys:[null,null],imageQuality:[null,null],limits:[[0,1],[0,1]],spectrumData:null,meanSpectrum:null,referenceFrequency:null,referenceRecord:null,profileDrag:null,profileLimits:null,dataEpoch:0,history:[],framePending:false,renderPending:false,renderRunning:false,renderTimer:null,settleTimer:null,renderQuality:'final',lastRenderStart:0,controllers:[],wheelActive:false,scopePending:false,scopeRequest:0,spectrumRequest:0,spectrumInFlight:false,spectrumPending:false,spectrumKey:null,sidebarUserChoice:false};
 
 function sameView(a,b){return Boolean(a&&b&&['f0','f1','t0','t1'].every(k=>Math.abs(a[k]-b[k])<1e-9))}
 function constrainView(view,state){
@@ -681,9 +755,155 @@ function rangeZoomView(view,kind,start,end,state){
 function imageDestination(imageView,view,p){
   return{x:p.x+(imageView.f0-view.f0)/(view.f1-view.f0)*p.w,y:p.y+(view.t1-imageView.t1)/(view.t1-view.t0)*p.h,w:(imageView.f1-imageView.f0)/(view.f1-view.f0)*p.w,h:(imageView.t1-imageView.t0)/(view.t1-view.t0)*p.h};
 }
+// All 1-D previews operate on the existing immutable, mask-aware series.
+const smoothUI={on:false,held:false,config:{method:'gaussian',f:5,t:1,spectrum:true,profile:false,waterfall:false,overlay:true},
+  curveCache:new WeakMap(),probe:0,probeTimer:null,start:0};
+const smoothNames={gaussian:'Gaussian',boxcar:'Boxcar',median:'Median'};
+function smoothing(target){
+  const c=smoothUI.config;
+  return smoothUI.on&&!smoothUI.held&&c[target]&&(target==='profile'?c.t>1:target==='spectrum'?c.f>1:c.f>1||c.t>1);
+}
+function smoothParams(){
+  if(!smoothing('waterfall'))return {};
+  const c=smoothUI.config;
+  return {smooth:c.method,smooth_f:c.f,smooth_t:c.t,rev:app.state.revision};
+}
+function smoothWeights(method,w){
+  const sigma=w/Math.sqrt(8*Math.log(2)),radius=w===1?0:method==='gaussian'?Math.ceil(4*sigma):(w-1)/2;
+  return Array.from({length:2*radius+1},(_,i)=>method==='gaussian'?Math.exp(-.5*((i-radius)/sigma)**2):1);
+}
+function smoothCurve(values,target){
+  if(!values?.length||!smoothing(target))return values;
+  const {method,f,t}=smoothUI.config,width=target==='profile'?t:f;
+  const cached=smoothUI.curveCache.get(values);
+  if(cached?.method===method&&cached.width===width)return cached.output;
+  const weights=smoothWeights(method,width),r=(weights.length-1)/2;
+  const output=values.map((v,i)=>{
+    if(!Number.isFinite(v))return null;
+    let sum=0,total=0;
+    const list=method==='median'?[]:null;
+    for(let j=Math.max(0,i-r);j<=Math.min(values.length-1,i+r);j++){
+      const z=values[j];if(!Number.isFinite(z))continue;
+      if(list)list.push(z);
+      else{const weight=weights[j-i+r];sum+=weight*z;total+=weight}
+    }
+    if(list){list.sort((a,b)=>a-b);return .5*(list[(list.length-1)>>1]+list[list.length>>1])}
+    return sum/total;
+  });
+  smoothUI.curveCache.set(values,{width,method,output});return output;
+}
+function smoothLabel(){
+  const c=smoothUI.config;
+  return smoothNames[c.method]+' · '+(c.f>1?c.f+' ch':'')+(c.f>1&&c.t>1?' × ':'')+(c.t>1?c.t+' rec':'');
+}
+function drawSmoothStatus(){
+  const c=smoothUI.config,b=$('#smoothToggle');
+  b.classList.toggle('active',smoothUI.on&&!smoothUI.held);
+  b.setAttribute('aria-pressed',String(smoothUI.on));
+  $('#smoothSummary').textContent=!smoothUI.on?'':smoothUI.held?'原始对照':smoothLabel();
+  b.title='H 开关 · 按住空格看原始显示';
+  $('#smoothSummary').title=[smoothing('spectrum')?'频谱':'',smoothing('profile')?'时间谱':'',smoothing('waterfall')?'瀑布图':''].filter(Boolean).join(' / ');
+}
+function updateSmooth(change){
+  const before=JSON.stringify(smoothParams());
+  change();
+  const waterfallChanged=before!==JSON.stringify(smoothParams());
+  smoothUI.start=performance.now();smoothUI.probe++;
+  drawSmoothStatus();app.spectrumDrawCache=null;requestLocalDraw();
+  if(waterfallChanged){
+    $('#smoothTime').textContent='绘制中…';
+    renderAll();
+  }else{
+    const start=smoothUI.start;
+    requestAnimationFrame(()=>{if(start===smoothUI.start)finishSmoothTime()});
+  }
+}
+function finishSmoothTime(){
+  if(!smoothUI.start)return;
+  const elapsed=performance.now()-smoothUI.start;
+  $('#smoothTime').textContent=smoothUI.on&&!smoothUI.held?(elapsed<1000?Math.round(elapsed)+' ms':(elapsed/1000).toFixed(2)+' s'):'';
+  smoothUI.start=0;
+}
+function smoothControls(c){
+  $('#smoothMethod').value=c.method;$('#smoothF').value=c.f;$('#smoothT').value=c.t;
+  for(const key of ['spectrum','profile','waterfall','overlay'])$('#sm_'+key).checked=c[key];
+  describeSmooth();
+}
+function readSmooth(){
+  const c={method:$('#smoothMethod').value,f:$('#smoothF').valueAsNumber,t:$('#smoothT').valueAsNumber};
+  for(const key of ['spectrum','profile','waterfall','overlay'])c[key]=$('#sm_'+key).checked;
+  return c;
+}
+function describeSmooth(){
+  const c=readSmooth(),df=channelStep(),s=app.state;
+  const dt=s.mjd_range&&s.shape[0]>1?(s.mjd_range[1]-s.mjd_range[0])*86400/(s.shape[0]-1):0;
+  const valid=[c.f,c.t].every(n=>Number.isInteger(n)&&n>=1&&n<=31&&n%2===1);
+  $('#smoothWidthLabel').textContent=c.method==='gaussian'?'半高全宽 FWHM':'窗口宽度';
+  $('#smoothMHz').textContent=valid?(c.f===1?'不平滑':(c.f*df*1000).toFixed(1)+' kHz'):'';
+  $('#smoothSeconds').textContent=valid?(c.t===1?'不平滑':dt?'约 '+(c.t*dt).toFixed(2)+' 秒':'—'):'';
+  const effect=valid&&((c.spectrum||c.waterfall)&&c.f>1||(c.profile||c.waterfall)&&c.t>1);
+  $('#smoothApply').disabled=!effect;
+  let hint='Median 为非线性滤波，适合辅助检查尖峰。';
+  if(!valid)hint='请输入 1 到 31 的奇数。1 表示不平滑。';
+  else if(!effect)hint='请给已选图设置大于 1 的对应宽度。';
+  else if(c.f===1||!c.spectrum&&!c.waterfall)hint='只沿时间轴平滑。';
+  else if(c.method!=='median'){
+    const w=smoothWeights(c.method,c.f),r=(w.length-1)/2;
+    const gain=period=>(100*Math.abs(w.reduce((a,v,i)=>a+v*Math.cos(2*Math.PI*(i-r)*df/period),0))/w.reduce((a,v)=>a+v,0)).toFixed(1)+'%';
+    hint='完整采样时的理论振幅保留率　0.40 MHz  '+gain(.4)+'　·　1.09 MHz  '+gain(1.09);
+  }
+  $('#smoothGain').textContent=hint;
+}
+$('#smoothToggle').onclick=()=>updateSmooth(()=>{smoothUI.on=!smoothUI.on;smoothUI.held=false});
+$('#smoothSetup').onclick=()=>{if(!app.state?.ready)return;smoothControls(smoothUI.config);$('#smoothDialog').showModal()};
+$('#smoothDialog').oninput=describeSmooth;
+$('#smoothCancel').onclick=()=>$('#smoothDialog').close();
+$('#smoothForm').onsubmit=e=>{
+  e.preventDefault();describeSmooth();if($('#smoothApply').disabled)return;
+  updateSmooth(()=>{smoothUI.config=readSmooth();smoothUI.on=true;smoothUI.held=false});
+  $('#smoothDialog').close();
+};
+for(const b of document.querySelectorAll('[data-sm]'))b.onclick=()=>{
+  const p=b.dataset.sm;
+  smoothControls({method:'gaussian',f:p==='long'?11:5,t:p==='map'?5:1,
+    spectrum:true,profile:p==='map',waterfall:p==='map',overlay:true});
+};
+function releaseRaw(){
+  if(smoothUI.held)updateSmooth(()=>{smoothUI.held=false});
+}
+addEventListener('keydown',e=>{
+  if(e.code!=='Space'||e.ctrlKey||e.metaKey||e.altKey||!smoothUI.on||!app.state?.ready||
+    e.target.closest('input:not([type=checkbox]),select,textarea,dialog')||document.querySelector('dialog[open]')||
+    !$('#saveConfirm').hidden||app.scopePending||app.drag||app.profileDrag||app.colorDrag)return;
+  e.preventDefault();if(!e.repeat&&!smoothUI.held)updateSmooth(()=>{smoothUI.held=true});
+});
+addEventListener('keyup',e=>{if(e.code==='Space')releaseRaw()});
+addEventListener('blur',releaseRaw);
+function rawSmoothLabel(raw,sm){
+  const fmt=v=>Number.isFinite(v)?nice(v,5)+' K':'无效';
+  return ' · 原始 '+fmt(raw)+' · 平滑 '+fmt(sm);
+}
+function probeSmooth(pol,ch,y){
+  const id=++smoothUI.probe;
+  clearTimeout(smoothUI.probeTimer);
+  if(!smoothing('waterfall')||app.drag||app.scopePending||app.state.busy)return;
+  const label=$('#coord').textContent,key=currentImageKey();
+  const params=new URLSearchParams({...smoothParams(),x:ch,y,pol,view_mode:app.state.view_mode,
+    beam:app.state.selected_beam,apply_auto:+$('#applyAuto').checked,show_auto:0});
+  smoothUI.probeTimer=setTimeout(async()=>{
+    if(id!==smoothUI.probe||key!==currentImageKey())return;
+    try{
+      const r=await fetch('/api/smooth-point?'+params);if(!r.ok)return;
+      const d=await r.json();
+      if(id===smoothUI.probe&&key===currentImageKey()&&$('#coord').textContent===label)
+        $('#coord').textContent=label+rawSmoothLabel(d.raw,d.smooth);
+    }catch{}
+  },110);
+}
+
 function currentImageKey(){
   if(!app.state)return'';
-  return JSON.stringify([app.dataEpoch,app.state.group.key,app.state.view_mode,app.state.selected_beam,$('#applyAuto').checked,$('#showAuto').checked,app.contrast,app.autoWidth,app.colorRanges]);
+  return JSON.stringify([app.dataEpoch,smoothParams(),app.state.group.key,app.state.view_mode,app.state.selected_beam,$('#applyAuto').checked,$('#showAuto').checked,app.contrast,app.autoWidth,app.colorRanges]);
 }
 function viewIsClear(){
   const key=currentImageKey();
@@ -711,6 +931,20 @@ function invalidateImages(){
 }
 function drawManual(c,ctx,p,pol){
   ctx.save();ctx.beginPath();ctx.rect(p.x,p.y,p.w,p.h);ctx.clip();
+  if($('#showUpstream').checked){
+    ctx.save();ctx.setLineDash([4*p.dpr,3*p.dpr]);
+    for(const doc of app.state.upstream||[]){
+      if(!app.state.layer_show.includes(doc.stage))continue;
+      ctx.strokeStyle=doc.stage==='T'?'#74e9ee':'#c9a3ff';
+      ctx.fillStyle=ctx.strokeStyle+'29';
+      for(const ref of visibleRegions(pol,doc)){
+        const {f,t}=regionBounds(ref),a=xy(c,f[0],t[1]),b=xy(c,f[1],t[0]);
+        const box=[a.x,a.y,Math.max(p.dpr,b.x-a.x),Math.max(p.dpr,b.y-a.y)];
+        ctx.fillRect(...box);ctx.strokeRect(...box);
+      }
+    }
+    ctx.restore();
+  }
   ctx.fillStyle='#ff3d6670';ctx.strokeStyle='#ff7690';ctx.lineWidth=p.dpr;
   let highlight=null;
   for(const r of ($('#showManual').checked?visibleRegions(pol):[])){
@@ -745,7 +979,8 @@ function drawManual(c,ctx,p,pol){
 function profileRect(p,c){
   return {x:p.x+p.w+125*p.dpr,y:p.y,w:profileWidth(c.clientWidth)*p.dpr,h:p.h};
 }
-function profileValues(pol){
+function profileValues(pol){return smoothCurve(profileOriginal(pol),'profile')}
+function profileOriginal(pol){
   const d=app.spectrumData,s=app.state;
   return d?.group_key===s.group.key&&d.view_mode===s.view_mode&&d.apply_auto===$('#applyAuto').checked&&(s.view_mode!=='single'||d.view_label===s.selected_beam)?d.time_profile?.[pol]:null;
 }
@@ -783,7 +1018,7 @@ function drawSecondsAxis(ctx,p,r){
 }
 function profileReadout(t,pol){
   const i=recordAt(t),v=profileValues(pol)?.[i],seconds=elapsedSeconds()?.[i];
-  return 'record '+i+(Number.isFinite(seconds)?' · '+seconds.toFixed(3)+' s':'')+' · Pol'+pol+' 全频带均值 '+(Number.isFinite(v)?nice(v,4)+' K':'无有效值');
+  return 'record '+i+(Number.isFinite(seconds)?' · '+seconds.toFixed(3)+' s':'')+' · Pol'+pol+' 全频带均值 '+(smoothing('profile')?rawSmoothLabel(profileOriginal(pol)?.[i],v):Number.isFinite(v)?nice(v,4)+' K':'无有效值');
 }
 function drawRecordGuide(ctx,p,r){
   const row=app.referenceRecord;
@@ -811,15 +1046,20 @@ function drawTimeProfile(ctx,p,pol){
   const mode=$('#profileRange').value;
   const sorted=values?values.slice(first,end).filter(Number.isFinite).sort((a,b)=>a-b):[];
   const limits=(mode==='manual'&&app.profileLimits)||(sorted.length?spectrumYLimits(sorted,mode==='manual'?'full':mode):null);
-  ctx.save();ctx.font=(10*k)+'px system-ui';ctx.fillStyle='#b1c6d4';ctx.textAlign='center';ctx.textBaseline='alphabetic';ctx.fillText('全频带均值 (K)',x+w/2,y-13*k,w);
+  ctx.save();ctx.font=(10*k)+'px system-ui';ctx.fillStyle='#b1c6d4';ctx.textAlign='center';ctx.textBaseline='alphabetic';ctx.fillText(smoothing('profile')?'全频带均值 · 平滑 (K)':'全频带均值 (K)',x+w/2,y-13*k,w);
   const recordRange='record '+recordAt(app.view.t0)+'–'+recordAt(Math.ceil(app.view.t1)-1);
   ctx.fillText(recordRange,x+w/2,y-2*k,w);
   ctx.strokeStyle='#425263';ctx.strokeRect(x,y,w,h);
   if(limits){
     const [lo,hi]=limits;ctx.textAlign='left';ctx.fillText(spectrumTick(lo,(hi-lo)/8),x,y+h+14*k);ctx.textAlign='right';ctx.fillText(spectrumTick(hi,(hi-lo)/8),x+w,y+h+14*k);
     ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip();ctx.beginPath();let line=false;
-    for(let i=first;i<end;i++){const v=values[i];if(!Number.isFinite(v)){line=false;continue}const xx=x+w*(v-lo)/(hi-lo),yy=recordY(p,i+.5);if(line)ctx.lineTo(xx,yy);else {ctx.moveTo(xx,yy);ctx.lineTo(xx+.01*k,yy)}line=true}
-    ctx.lineCap='round';ctx.strokeStyle=pol?'#ffa865':'#75d9f3';ctx.stroke();ctx.restore();
+    const paintProfile=(curve,alpha)=>{
+      ctx.globalAlpha=alpha;ctx.beginPath();line=false;
+      for(let i=first;i<end;i++){const v=curve[i];if(!Number.isFinite(v)){line=false;continue}const xx=x+w*(v-lo)/(hi-lo),yy=recordY(p,i+.5);if(line)ctx.lineTo(xx,yy);else {ctx.moveTo(xx,yy);ctx.lineTo(xx+.01*k,yy)}line=true}
+    ctx.lineCap='round';ctx.strokeStyle=pol?'#ffa865':'#75d9f3';ctx.stroke();
+    };
+    if(smoothing('profile')&&smoothUI.config.overlay)paintProfile(profileOriginal(pol),.25);
+    paintProfile(values,1);ctx.restore();
   }
   if(extraction.source==='region'&&extraction.region.anchor!=null){
     const top=Math.max(y,recordY(p,extraction.region.stop));
@@ -867,7 +1107,7 @@ function drawPanel(pol){
 function redrawOverlays(){canvases.forEach((_,pol)=>drawPanel(pol))}
 async function renderPanel(pol,job){
   const c=canvases[pol],p=plotRect(c),u=new URL('/api/view.jpg',location.origin);
-  const params={pol,...job.view,width:Math.max(1,Math.round(p.w/p.dpr*job.scale)),height:Math.max(1,Math.round(p.h/p.dpr*job.scale)),contrast:job.contrast,auto_width:job.autoWidth,apply_auto:+job.applyAuto,show_auto:+job.showAuto,view_mode:job.viewMode,beam:job.beam};
+  const params={pol,...job.view,...smoothParams(),width:Math.max(1,Math.round(p.w/p.dpr*job.scale)),height:Math.max(1,Math.round(p.h/p.dpr*job.scale)),contrast:job.contrast,auto_width:job.autoWidth,apply_auto:+job.applyAuto,show_auto:+job.showAuto,view_mode:job.viewMode,beam:job.beam};
   if(job.colorRanges[pol]){params.vmin=job.colorRanges[pol][0];params.vmax=job.colorRanges[pol][1]}
   Object.entries(params).forEach(([k,v])=>u.searchParams.set(k,v));
   const controller=new AbortController();job.controllers.push(controller);
@@ -898,7 +1138,7 @@ async function flushRenderQueue(){
   const job={key:currentImageKey(),view:{...app.view},quality,scale:quality==='preview'?Math.min(.75,IMAGE_SCALES[app.imageScaleIndex]):IMAGE_SCALES[app.imageScaleIndex],contrast:app.contrast,autoWidth:app.autoWidth,colorRanges:app.colorRanges.map(r=>r?[...r]:null),applyAuto:$('#applyAuto').checked,showAuto:$('#showAuto').checked,viewMode:app.state.view_mode,beam:app.state.selected_beam,controllers:[]};
   app.renderSeq++;app.controllers=job.controllers;updateViewStatus();
   try{await Promise.all([renderPanel(0,job),renderPanel(1,job)])}
-  finally{app.renderRunning=false;app.controllers=[];updateViewStatus();if($('#linkColors').checked&&!app.colorRanges[0]&&job.key===currentImageKey()&&app.imageKeys.every(k=>k===job.key))syncColors();else if(app.renderPending)renderAll({interactive:app.renderQuality==='preview'})}
+  finally{if(job.quality==='final'&&job.key===currentImageKey()&&viewIsClear())finishSmoothTime();app.renderRunning=false;app.controllers=[];updateViewStatus();if($('#linkColors').checked&&!app.colorRanges[0]&&job.key===currentImageKey()&&app.imageKeys.every(k=>k===job.key))syncColors();else if(app.renderPending)renderAll({interactive:app.renderQuality==='preview'})}
 }
 function navigationChanged(final=false,keepGuide=false){
   if(!keepGuide)hoveredGuide=null;
@@ -928,7 +1168,7 @@ function spectrumPoints(frequency,values,view,bins){
 const extraction={source:'all',region:null,key:null,result:null,timer:null,running:false,error:false};
 function extractionParams(){
   const s=app.state,source=extraction.source;
-  if(source==='all'||!s?.ready||s.busy||app.scopePending)return null;
+  if(source==='all'||!s?.ready||s.busy||s.spectrum_pending||app.scopePending)return null;
   const selection=source==='record'&&app.referenceRecord!==null?
     {first:app.referenceRecord,stop:app.referenceRecord+1,left:0,right:s.shape[1]}:
     source==='region'?extraction.region:null;
@@ -949,6 +1189,7 @@ async function fetchExtraction(){
   extraction.running=true;
   try{
     const response=await fetch('/api/extract?'+key);
+    if(response.status===409){if(extraction.key===key)extraction.key=null;return}
     if(!response.ok)throw Error(response.statusText);
     const result=await response.json();
     if(key===extraction.key)extraction.result=result;
@@ -1054,13 +1295,19 @@ function drawSpectrum(data){
     if(active)active={...active,pol0:centeredSpectrum(active.pol0),pol1:centeredSpectrum(active.pol1)};
     if(reference)reference={...reference,pol0:centeredSpectrum(reference.pol0),pol1:centeredSpectrum(reference.pol1)};
   }
-  const scope=JSON.stringify([subtractMedian,app.state.group.key,single?$('#beamSelect').value:'mean',source,
+  const unsmoothed=active;
+  if(smoothing('spectrum')&&active){
+    active={...active,pol0:smoothCurve(active.pol0,'spectrum'),pol1:smoothCurve(active.pol1,'spectrum')};
+    title+=' · '+smoothUI.config.f+' ch';
+  }
+  const scope=JSON.stringify([subtractMedian,smoothing('spectrum')&&smoothUI.config,app.state.group.key,single?$('#beamSelect').value:'mean',source,
     extraction.key,!!extraction.result,$('#overlayAll').checked]);
   const legend=$('#spectrumLegend');
   legend.innerHTML=(reference?(subset?'<span>淡虚线 · 全部 record</span>':'<span>淡虚线 · 19-beam Mean</span>'):'')+
     '<span class="legend-pol0">Pol 0</span><span class="legend-pol1">Pol 1</span>';
   ctx.font=`${10*dpr}px system-ui`;ctx.textAlign='left';ctx.textBaseline='alphabetic';ctx.fillStyle='#91a3b7';
-  ctx.fillText(`${single?$('#beamSelect').value:'19-beam Mean'} · ${title} · ${data.apply_auto?'自动+手动':'手动'} · ${SPECTRUM_Y_LABELS[app.spectrumYMode]}`,p.x+4,14*dpr);
+  if(app.state.preview?.mode==='stack')legend.innerHTML='<span class="legend-pol0">A</span><span class="legend-pol1">B</span>';
+  ctx.fillText(`${single?$('#beamSelect').value:'19-beam Mean'} · ${title} · ${data.apply_auto?'按图层剔除':'自动层关闭'} · ${SPECTRUM_Y_LABELS[app.spectrumYMode]}`,p.x+4,14*dpr);
   if(subset&&!active){
     drawSpectrumAxis(ctx,p,h);
     const hint=extraction.error?'抽谱失败，正在重试':!extraction.key?
@@ -1069,22 +1316,24 @@ function drawSpectrum(data){
   }
   const series=[];
   if(reference?.frequency?.length){series.push({f:reference.frequency,v:reference.pol0,color:'#57c7ff',reference:true},{f:reference.frequency,v:reference.pol1,color:'#ffb15b',reference:true})}
+  if(smoothing('spectrum')&&smoothUI.config.overlay&&unsmoothed?.frequency?.length)
+    for(const pol of [0,1])series.push({f:unsmoothed.frequency,v:unsmoothed['pol'+pol],color:pol?'#ffb15b':'#57c7ff',raw:true});
   if(active?.frequency?.length){series.push({f:active.frequency,v:active.pol0,color:'#57c7ff',reference:false},{f:active.frequency,v:active.pol1,color:'#ffb15b',reference:false})}
   const bins=Math.max(1,Math.floor(p.w/dpr)),cache=app.spectrumDrawCache;
   let prepared;
   if(cache&&cache.data===data&&cache.reference===app.meanSpectrum&&cache.scope===scope&&cache.f0===view.f0&&cache.f1===view.f1&&cache.bins===bins&&cache.mode===app.spectrumYMode)prepared=cache;
   else{
     let values=[];
-    for(const line of series.filter(l=>!(single&&app.spectrumYMode==='beam'&&l.reference)))for(let i=0;i<line.f.length;i++){if(line.f[i]>=view.f0&&line.f[i]<=view.f1&&Number.isFinite(line.v?.[i]))values.push(line.v[i])}
+    for(const line of series.filter(l=>!l.raw&&!(single&&app.spectrumYMode==='beam'&&l.reference)))for(let i=0;i<line.f.length;i++){if(line.f[i]>=view.f0&&line.f[i]<=view.f1&&Number.isFinite(line.v?.[i]))values.push(line.v[i])}
     if(!values.length){app.spectrumDrawCache=null;drawSpectrumAxis(ctx,p,h);ctx.fillStyle='#91a3b7';ctx.textAlign='left';ctx.fillText((active?.selected_ready||reference&&data.mean_ready)?'当前范围无有效谱线样本':'频谱计算中…',p.x+10,p.y+20);return}
     values.sort((a,b)=>a-b);
-    prepared={data,active,left,reference:app.meanSpectrum,scope,single,f0:view.f0,f1:view.f1,bins,mode:app.spectrumYMode,limits:spectrumYLimits(values,app.spectrumYMode==='beam'?'full':app.spectrumYMode),series:series.map(line=>({...line,points:spectrumPoints(line.f,line.v,view,bins)}))};
+    prepared={data,active,unsmoothed,left,reference:app.meanSpectrum,scope,single,f0:view.f0,f1:view.f1,bins,mode:app.spectrumYMode,limits:spectrumYLimits(values,app.spectrumYMode==='beam'?'full':app.spectrumYMode),series:series.map(line=>({...line,points:spectrumPoints(line.f,line.v,view,bins)}))};
     app.spectrumDrawCache=prepared;
   }
   const[lo,hi]=prepared.limits;drawSpectrumAxis(ctx,p,h,lo,hi);
   ctx.save();ctx.beginPath();ctx.rect(p.x,p.y,p.w,p.h);ctx.clip();
   for(const line of prepared.series){
-    ctx.beginPath();ctx.strokeStyle=line.color;ctx.globalAlpha=line.reference?0.48:1;ctx.lineWidth=(line.reference?1.2:1.35)*dpr;ctx.setLineDash(line.reference?[5*dpr,3*dpr]:[]);
+    ctx.beginPath();ctx.strokeStyle=line.color;ctx.globalAlpha=line.raw ? .23:line.reference ? .48:1;ctx.lineWidth=(line.reference?1.2:1.35)*dpr;ctx.setLineDash(line.reference?[5*dpr,3*dpr]:[]);
     let started=false;
     for(const point of line.points){
       if(point===null){started=false;continue}
@@ -1150,7 +1399,7 @@ function syncReviewTimers(state){
     const beam=state.view_mode==='single'?state.selected_beam:null;
     if(file!==reviewTime.file)reviewTime={file,beam,fileMs:0,beamMs:0};
     if(beam!==reviewTime.beam){reviewTime.beam=beam;reviewTime.beamMs=0}
-    if(state.ready&&!state.busy&&!document.hidden&&!app.scopePending)reviewStarted=now;
+    if(state.ready&&!state.busy&&!document.hidden&&!app.scopePending&&!$('#ql')?.open)reviewStarted=now;
   }
   if(reviewTime.file){
     try { sessionStorage.setItem(timerStorageKey,JSON.stringify(reviewTime)) } catch {}
@@ -1192,7 +1441,8 @@ function updateProgress(s){
 function applyState(s,initial=false){
   updateProgress(s);
   if(app.scopePending)return;
-  const prior=app.state,newGroup=!prior||prior.group.key!==s.group.key;
+  const prior=app.state,newGroup=!prior||prior.group.key!==s.group.key||prior.readonly!==s.readonly||
+    prior.context[1]!==s.context[1];
   const meanChanged=prior&&(prior.manual_mean_epoch!==s.manual_mean_epoch||
     prior.manual_mean_pending!==s.manual_mean_pending);
   const newScope=newGroup||meanChanged||prior.view_mode!==s.view_mode||prior.selected_beam!==s.selected_beam;
@@ -1206,6 +1456,14 @@ function applyState(s,initial=false){
     app.profileDrag=null;
   }
   app.state=s;
+  $('#toViewer').disabled=s.busy||!s.tod_input;
+  const stage=s.stage||'T',layer={T:'Pre-SWR',SWR:'Post-SWR',BPR:'Post-BPR'}[stage];
+  $('#stageTitle').textContent='RFI 标注 · '+stage;
+  $('#stageTitle').title=s.tod_input||stage;
+  $('#saveLayer').textContent=layer+' · 保存位置';
+  $('#toViewer').title='打开服务器 TOD 文件';
+  $('#upstreamControl').hidden=!s.upstream?.length;
+  $('#upstreamText').textContent='上游只读 · '+(s.upstream||[]).map(d=>d.stage==='T'?'T 青':'SWR 紫').join(' / ');
   if(selectedRegion&&(newGroup||prior.revision!==s.revision||prior.view_mode!==s.view_mode||
       prior.selected_beam!==s.selected_beam))selectRegion(null);
   syncReviewTimers(s);
@@ -1214,8 +1472,8 @@ function applyState(s,initial=false){
   $('#viewMode').value=s.view_mode||'mean';$('#beamSelect').hidden=s.view_mode!=='single';if(s.selected_beam)$('#beamSelect').value=s.selected_beam;
   const label=s.view_mode==='single'?s.selected_beam:'19-beam Mean';
   $('#invalidLegend').textContent=s.view_mode==='single'?'当前 beam 无有效值（NaN）':'19 beams 均无有效值（NaN，不是负值）';
-  $('#plotTitle0').textContent=`Pol 0 · ${label} · T−median`;$('#plotTitle1').textContent=`Pol 1 · ${label} · T−median`;
-  $('#summary').textContent=`视图 ${label}\n尺寸 ${s.shape[0]||'—'} × ${s.shape[1]||'—'}\nOneChannel ${s.auto_available.one_channel??0}/19\nSAT1380 ${s.auto_available.sat1380??0}/19\n${s.message}`;
+  for(const pol of [0,1])$('#plotTitle'+pol).textContent=`Pol ${pol} · ${label} · ${stage}−median`;
+  $('#summary').textContent=`视图 ${label}\n尺寸 ${s.shape[0]||'—'} × ${s.shape[1]||'—'}\nOneChannel ${s.auto_available.one_channel??0}/${s.loaded_beams}\nSAT1380 ${s.auto_available.sat1380??0}/${s.loaded_beams}\n${s.message}`;
   if(s.warnings?.length)$('#summary').textContent+='\n'+s.warnings.join('\n');
   const log=$('#log'),nextLog=s.logs.map(x=>`${x.time}  ${x.message}`).join('\n');
   if(log.textContent!==nextLog){const follow=log.scrollHeight-log.scrollTop-log.clientHeight<45;log.textContent=nextLog;if(follow)log.scrollTop=log.scrollHeight}
@@ -1243,14 +1501,21 @@ function applyState(s,initial=false){
   $('#next').title=navigationReason||(s.index===s.group_count-1?'已经是最后一个 nfile':'打开下一个 nfile');
 
   $('#clearBeam').disabled=s.busy||!single;$('#applyDir').disabled=$('#defaultDir').disabled=s.busy;
-  $('#saveLocation').textContent=s.save_file;$('#dirHint').textContent='可选根目录：'+s.save_root;
+  $('#saveLocation').textContent=s.save_file;$('#dirHint').textContent='可选根目录 · '+s.save_root;
   $('#lastSaved').textContent=s.last_saved?'保存成功：'+s.last_saved:'';
   if(!prior||prior.save_dir!==s.save_dir)$('#dirInput').value=s.save_dir;
   $('#viewBack').disabled=s.busy||!app.history.length;
-  if(newGroup){extraction.region=null;selectSource('all');invalidateImages();app.meanSpectrum=null;app.spectrumData=null;app.spectrumKey=null;app.history=[];app.referenceFrequency=null;app.referenceRecord=null;app.profileDrag=null;app.view=null;hoveredGuide=null}
+  updateDesk(s,prior);
+  if(newGroup){setMode('inspect');app.colorRanges=[null,null];extraction.region=null;selectSource('all');invalidateImages();app.meanSpectrum=null;app.spectrumData=null;app.spectrumKey=null;app.history=[];app.referenceFrequency=null;app.referenceRecord=null;app.profileDrag=null;app.view=null;hoveredGuide=null}
   else if(newScope){invalidateImages();app.spectrumKey=null}
   if(s.ready&&(!app.view||initial))app.view={f0:s.frequency_range[0],f1:s.frequency_range[1],t0:0,t1:s.shape[0]};
-  if(s.ready&&(newScope||!prior?.ready||initial))renderAll();
+  if(!newGroup&&s.ready&&prior?.shape[0]!==s.shape[0]&&app.view){
+    app.view.t1=app.view.t1===prior.shape[0]?s.shape[0]:Math.min(app.view.t1,s.shape[0]);
+    if(app.view.t0>=app.view.t1)app.view.t0=0;
+    if(app.referenceRecord>=s.shape[0])app.referenceRecord=null;
+    if(extraction.region?.stop>s.shape[0]){extraction.region=null;selectSource('all')}
+  }
+  if(s.ready&&(newScope||!prior?.ready||initial||smoothing('waterfall')&&prior?.revision!==s.revision))renderAll();
   refreshExtraction();
   if(s.ready){requestLocalDraw();pollSpectrum();updateViewStatus()}
 }
@@ -1260,6 +1525,9 @@ async function poll(){
 }
 async function action(payload,{apply=true,navigation=false}={}){
   try{
+    if(app.state?.readonly&&['edit','save','edit_selected'].includes(payload.action))throw Error('只读视图，请先切换到 T、SWR 或 BPR 单文件');
+    const binding=payload.action==='save'?savePreview:{scope:app.state?.stage,context:app.state?.context};
+    payload={...payload,...binding};
     if(nfileNavigationPending&&!navigation)throw Error('正在切换 nfile，请稍候。');
     if(['previous','next','load'].includes(payload.action)&&app.state?.dirty&&!navigation)throw Error('请使用上一个或下一个 nfile 按钮确认切换。');
     const r=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),d=await r.json();
@@ -1283,6 +1551,7 @@ document.querySelectorAll('[data-mode]').forEach(button=>button.onclick=()=>{
   setMode(button.dataset.mode);
 });
 async function changeDataView(){
+  if(app.state.readonly){await changeProduct([app.state.beam_paths[$('#beamSelect').value]]);return}
   const seq=++app.scopeRequest,viewMode=$('#viewMode').value,beam=$('#beamSelect').value;
   app.scopePending=true;syncReviewTimers(null);invalidateImages();app.spectrumRequest++;app.spectrumKey=null;app.colorRanges=[null,null];
   $('#beamSelect').hidden=viewMode!=='single';$('#viewMode').disabled=true;$('#beamSelect').disabled=true;
@@ -1296,6 +1565,7 @@ $('#undo').onclick=()=>action({action:'undo'}).catch(()=>{});
 let nfileNavigationPending=false;
 async function navigateNfile(targetIndex,saved=null){
   if(nfileNavigationPending||app.scopePending||!app.state||app.state.busy)return;
+  if(app.state.readonly){const p=app.state.nfile_paths[targetIndex];if(p)await changeProduct([p]);return}
   nfileNavigationPending=true;
   app.scopePending=true;
   $('#nfileSelect').disabled=$('#prev').disabled=$('#next').disabled=true;
@@ -1358,23 +1628,27 @@ $('#savedInfo').onclick=async()=>{try{const d=await action({action:'saved_info'}
     $('#savedBody').textContent+='\n公共 · Pol '+r.pol+' · '+coords+' · 已排除 '+r.excluded_beams.join('、');
   }
   const flagged=Object.entries(d.saved.beam_quality_labels||{}).filter(([,level])=>level!==0);
-  const grades=flagged.length?flagged.map(([beam,level])=>beam+' · '+qualityText(level)).join('\n')+'\n其他 beam：0 · 好文件':'所有 beam：0 · 好文件';
+  const reviewed=d.saved.reviewed_beams||[];
+  const grades='已检查 '+reviewed.length+'/19 · '+reviewed.join('、')+'\n'+(flagged.length?flagged.map(([beam,level])=>beam+' · '+qualityText(level)).join('\n')+'\n其他已检查 beam · 0':'已检查 beam 均为 0 · 好文件');
   $('#savedBody').textContent=grades+'\n'+$('#savedBody').textContent;
 }$('#restore').textContent=d.saved?'载入此标注':'恢复为空标注';$('#savedDialog').showModal()}catch{}};
 $('#restore').onclick=async()=>{if(app.state.dirty&&!confirm('丢弃本 nfile 尚未保存的修改，恢复磁盘版本？'))return;try{await action({action:'revert'});$('#savedDialog').close()}catch{}};
 $('#closeSaved').onclick=()=>$('#savedDialog').close();
 function appendSaveRow(label,counts,quality="—"){const row=document.createElement('tr');for(const value of[label,counts.pol0,counts.pol1,counts.total,quality]){const cell=document.createElement('td');cell.textContent=value;row.appendChild(cell)}$('#saveRows').appendChild(row)}
+let savePreview=null;
 function showSaveConfirmation(summary){
+  savePreview={context:app.state.context,scope:app.state.stage,confirmed_revision:app.state.revision};
   $('#saveRows').replaceChildren();
   appendSaveRow('全部 beam 公共层',summary.mean);
   for(const r of summary.shared_regions||[]){
     appendSaveRow('公共 · 排除 '+r.excluded_beams.join('、'),{pol0:Number(r.pol===0),pol1:Number(r.pol===1),total:1});
   }
   for(const [beam,counts] of Object.entries(summary.beams)){
+    if(!summary.targets.includes(beam))continue;
     appendSaveRow(beam+' 专属层',counts,qualityText(summary.beam_quality_labels?.[beam]));
   }
   const formula=summary.shared_regions?.length?'每个最终 mask = 适用于该 beam 的公共区域 ∪ 该 beam 专属层':'每个最终 mask = Mean 公共层 ∪ 对应 beam 专属层';
-  $('#saveExplanation').textContent=`nfile ${app.state.group.serial} 保存到 ${app.state.save_file}，并更新同目录 ${app.state.group.beams.length} 个逐-beam NPZ。${formula}。`;
+  $('#saveExplanation').textContent=`仅保存 ${app.state.stage} 阶段 · nfile ${app.state.group.serial} 到 ${app.state.save_file}，并更新同目录 ${summary.targets.length} 个 NPZ（${summary.targets.join("、")}）。${formula}。不包含上游只读标记。`;
   $('#saveConfirm').hidden=false;$('#confirmSave').focus();
 }
 $('#save').onclick=async()=>{try{const d=await action({action:'save_summary'});showSaveConfirmation(d.summary)}catch{}};
@@ -1419,7 +1693,8 @@ $('#applyManualMean').onchange=async e=>{
 };
 $('#applyAuto').onchange=()=>{refreshExtraction();app.spectrumKey=null;app.meanSpectrum=null;app.spectrumData=null;renderAll();pollSpectrum(true)};
 $('#showAuto').onchange=()=>renderAll();
-$('#showManual').onchange=()=>{if(!$('#showManual').checked)selectRegion(null);requestLocalDraw()};
+$('#showManual').onchange=()=>{desk.layerKey='';layerRows(app.state);if(!$('#showManual').checked)selectRegion(null);requestLocalDraw()};
+$('#showUpstream').onchange=requestLocalDraw;
 function showColorFocus(pol,handle){
   const range=colorbarValues(pol).selected;
   $('#coord').textContent=`Pol ${pol} · ${handle==='hi'?'色阶上限':'色阶下限'} ${Number(range[handle==='hi'?1:0].toPrecision(7))} K · ↑ ↓ 微调`;
@@ -1536,6 +1811,7 @@ canvases.forEach((c,pol)=>{
     if(d.inside){
       const state=app.state,origin=state.frequency_range[0],step=Math.abs(state.frequency_step_mhz),ch=Math.max(0,Math.min(state.shape[1]-1,Math.round((d.f-origin)/step)));
       $('#coord').textContent=`${state.view_mode==='mean'?'Mean':state.selected_beam} · Pol ${pol} · ch ${ch} · ${nice(origin+ch*step,4)} MHz · record ${recordAt(d.t)}`;
+      probeSmooth(pol,ch,recordAt(d.t));
     }
     if(!app.drag||app.drag.pol!==pol||app.drag.pointerId!==e.pointerId)return;
     app.drag.now=d;
@@ -1573,7 +1849,7 @@ canvases.forEach((c,pol)=>{
       if((drag.kind!=='zoom-time'&&dx<threshold)||(drag.kind!=='zoom-frequency'&&dy<threshold)){requestLocalDraw();return}
       rememberView();app.view=rangeZoomView(drag.base,drag.kind,drag.start,d,app.state);navigationChanged(true);return;
     }
-    if(dx<threshold||dy<threshold){requestLocalDraw();return}
+    if((drag.kind!=='time'&&dx<threshold)||(drag.kind!=='frequency'&&dy<threshold)){requestLocalDraw();return}
     try{await action({action:'edit',mode:drag.kind,pol,both:$('#both').checked,f0:drag.start.f,f1:d.f,t0:drag.start.t,t1:d.t})}catch{}
   });
   c.addEventListener('pointercancel',()=>{app.drag=null;app.profileDrag=null;app.colorDrag=null;navigationChanged(true)});
@@ -1651,7 +1927,9 @@ spectrumCanvas.addEventListener('pointermove',e=>{
     $('#coord').textContent=(drag.mark?markLabel(drag):'')+nice(Math.min(drag.start.f,point.f),4)+' – '+nice(Math.max(drag.start.f,point.f),4)+' MHz';
     requestLocalDraw();
   }else if(point.inside){
-    $('#coord').textContent=nice(point.f,4)+' MHz · mean spectrum';
+    const c=app.spectrumDrawCache,index=c?channelAt(point.f)-c.left:-1,pol=nearestSpectrumPol(point);
+    const extra=smoothing('spectrum')&&c&&pol!==null?' · Pol '+pol+($('#spectrumMedian').checked?' · ΔK':'')+rawSmoothLabel(c.unsmoothed?.['pol'+pol]?.[index],c.active?.['pol'+pol]?.[index]):'';
+    $('#coord').textContent=nice(point.f,4)+' MHz · mean spectrum'+extra;
   }
 });
 spectrumCanvas.addEventListener('pointerup',async e=>{
@@ -1791,7 +2069,7 @@ function initLayout(){
   document.addEventListener('pointerdown',e=>{if(!$('#displayOptions').contains(e.target))$('#displayOptions').open=false});
 }
 const shortcutControls={
-  '[':'#prevBeam',']':'#nextBeam',o:'#applyAuto',v:'#showAuto',m:'#showManual',a:'#both',
+  '[':'#prevBeam',']':'#nextBeam',h:'#smoothToggle',o:'#applyAuto',v:'#showAuto',m:'#showManual',a:'#both',
   e:'[data-mode="select"]',w:'[data-mode="inspect"]',f:'[data-mode="frequency"]',t:'[data-mode="time"]',c:'[data-mode="box"]',
   d:'[data-mode="delete"]',g:'[data-mode="pan"]',q:'#undo',s:'#save',l:'#savedInfo',
   'Shift+[':'#prev','Shift+]':'#next','0':'#reset',',':'#displayOptions > summary'
@@ -1846,10 +2124,231 @@ addEventListener('keydown',e=>{
   e.preventDefault();
   target.click();
 });
-initLayout();
+const desk={roots:[],stages:[],path:null,pair:[],folder:'',opener:null,request:0,layerKey:'',busy:false};
+const fileName=path=>path?.split('/').pop()||'';
+async function tod(op,body={}){
+  const r=await fetch('/tod/api/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const data=await r.json();if(!r.ok)throw Error(data.error||r.statusText);return data;
+}
+function deskButton(label,fn){
+  const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b;
+}
+async function openFolder(path){
+  const id=++desk.request,box=$('#todList');box.textContent='读取目录…';
+  try{
+    const d=await tod('list',{dir:path});if(id!==desk.request)return;
+    desk.folder=d.dir;$('#todPath').value=d.dir;$('#todUp').disabled=!d.parent;
+    $('#todUp').onclick=()=>openFolder(d.parent);
+    const redraw=()=>{
+      const filter=$('#todSearch').value.toLowerCase().trim().split(/\s+/);
+      const matches=d.files.filter(n=>filter.every(word=>n.toLowerCase().includes(word)));
+      const entries=d.folders.map(name=>deskButton('目录  /  '+name,()=>openFolder(d.dir+'/'+name)));
+      for(const name of matches.slice(0,400)){
+        entries.push(deskButton(name,()=>desk.opener(d.dir+'/'+name)));
+      }
+      box.replaceChildren(...entries);
+      $('#todCount').textContent=matches.length+' 个 FITS'+(matches.length>400?' · 显示前 400 个，请筛选':'');
+    };
+    $('#todSearch').oninput=redraw;redraw();
+  }catch(error){if(id===desk.request)box.textContent=error.message}
+}
+async function pickFile(second=false){
+  const dlg=$('#todPicker');
+  desk.opener=path=>{
+    dlg.close();
+    if(second){desk.pair[1]=path;syncPair();return}
+    changeProduct([path]);
+  };
+  $('#todSearch').value='';$('#todHeading').textContent=second?'选择对比文件 B':'打开服务器上的 TOD 文件';
+  dlg.showModal();
+  try{
+    if(!desk.roots.length)desk.roots=(await tod('init')).roots;
+    const dir=desk.folder||desk.path?.split('/').slice(0,-1).join('/')||desk.roots[0];
+    $('#todRoots').replaceChildren(...desk.roots.map(p=>new Option(p,p)));
+    $('#todRoots').value=desk.roots.find(p=>dir===p||dir.startsWith(p+'/'))||desk.roots[0];
+    openFolder(dir);
+  }catch(e){$('#todList').textContent=e.message}
+}
+$('#todRoots').onchange=e=>openFolder(e.target.value);
+$('#todGo').onclick=()=>{const path=$('#todPath').value.trim();if(/\.fits$/i.test(path))desk.opener(path);else openFolder(path)};
+$('#todPath').onkeydown=e=>{if(e.key==='Enter')$('#todGo').click()};
+$('#closePicker').onclick=()=>$('#todPicker').close();
+$('#toViewer').onclick=()=>pickFile();
+function savedView(){
+  const s=app.state,r=extraction.region;
+  if(!s?.ready||!app.view)return null;
+  return {scan:s.group.scan,serial:s.group.serial,v:{...app.view},freq:app.referenceFrequency,
+    time:app.referenceRecord,source:extraction.source,mjd:s.mjd_range,
+    region:r&&[r.first,r.stop,...[r.left,r.right-1].map(i=>s.frequency_range[0]+i*channelStep()),r.anchor]};
+}
+function restoreGrid(old,s){
+  if(!old||!s.ready||s.group.scan!==old.scan||s.group.serial!==old.serial)return;
+  const [lo,hi]=s.frequency_range,v=old.v;
+  const f0=Math.max(v.f0,lo),f1=Math.min(v.f1,hi);
+  if(f1>f0)Object.assign(app.view,{f0,f1});
+  if(old.freq!=null&&old.freq>=lo&&old.freq<=hi)app.referenceFrequency=old.freq;
+  if(old.mjd?.[0]!==s.mjd_range?.[0])return;
+  if(v.t0<s.shape[0])Object.assign(app.view,{t0:v.t0,t1:Math.min(v.t1,s.shape[0])});
+  if(old.time!=null&&old.time<s.shape[0])app.referenceRecord=old.time;
+  if(old.source==='record'&&app.referenceRecord!=null)selectSource('record');
+  if(old.source==='region'&&old.region){
+    const [first,stop,l,h,anchor]=old.region;
+    if(first<s.shape[0]&&l<=hi&&h>=lo)inspectRange(first,stop,Math.max(l,lo),Math.min(h,hi),anchor);
+  }
+}
+async function changeProduct(paths,mode='solo'){
+  if(desk.busy||app.scopePending||app.state.busy)return;
+  if(app.state.dirty){
+    toast('有未保存的标记，请先按 S 保存，或按 L 恢复磁盘标注。',true);return;
+  }
+  const old=savedView(),keepMean=app.state.view_mode==='mean'&&mode==='solo';
+  desk.busy=true;app.scopePending=true;app.spectrumRequest++;
+  updateProgress({busy:true,message:'载入'});
+  try{
+    let {state}=await action({action:'browse',paths,mode,pol:Number($('#comparePol').value)},{apply:false});
+    app.scopePending=false;
+    if(!state.ready)throw Error(state.message);
+    app.colorRanges=[null,null];
+    applyState(state);setMode('inspect');
+    if(keepMean&&state.mean_available){
+      const result=await action({action:'set_view',view_mode:'mean'});
+      state=result.state;
+    }
+    restoreGrid(old,state);
+    if(mode==='solo'&&($('#pairRow').hidden||!desk.pair.includes(paths[0]))){
+      desk.pair=[state.tod_input];
+    }
+    if(!$('#pairRow').hidden)syncPair();
+    renderAll();pollSpectrum(true);
+  }catch(e){
+    app.scopePending=false;
+    applyState(await (await fetch('/api/state')).json());
+  }finally{desk.busy=false;app.scopePending=false}
+}
+function stageName(item){return item.stage+(item.band?' · bin'+item.band:'')}
+function syncPair(){
+  $('#pairA').textContent='A · '+fileName(desk.pair[0]);$('#pairA').title=desk.pair[0]||'';
+  $('#pairB').textContent='B · '+(fileName(desk.pair[1])||'选择文件');$('#pairB').title=desk.pair[1]||'';
+  for(const id of ['seeB','difference','stack'])$('#'+id).disabled=!desk.pair[1]||app.state.busy;
+  $('#pairStages').replaceChildren(new Option('快速选择 B…',''),...desk.stages.filter(item=>item.path!==desk.pair[0]).map(item=>new Option(stageName(item)+' · '+fileName(item.path),item.path)));
+  $('#pairStages').value=desk.pair[1]||'';
+  for(const [id,active] of Object.entries({seeA:app.state.tod_input===desk.pair[0]&&!app.state.preview?.mode?.match(/diff|stack/),seeB:app.state.tod_input===desk.pair[1],stack:app.state.preview?.mode==='stack',difference:app.state.preview?.mode==='diff'}))$('#'+id).classList.toggle('active',active);
+}
+$('#pairStages').onchange=e=>{desk.pair[1]=e.target.value;syncPair()};
+$('#compare').onclick=()=>{
+  const opening=$('#pairRow').hidden;
+  if(opening){
+    desk.pair=app.state.preview?.products?.length===2?app.state.preview.products.map(p=>p.path):[app.state.tod_input];
+    syncPair();
+  }else if(['stack','diff'].includes(app.state.preview?.mode))changeProduct([desk.pair[0]]);
+  $('#pairRow').hidden=!opening;$('#compare').classList.toggle('active',opening);
+};
+$('#pairB').onclick=()=>pickFile(true);
+$('#seeA').onclick=()=>changeProduct([desk.pair[0]]);
+$('#seeB').onclick=()=>changeProduct([desk.pair[1]]);
+$('#stack').onclick=()=>changeProduct(desk.pair,'stack');
+$('#difference').onclick=()=>changeProduct(desk.pair,'diff');
+$('#comparePol').onchange=()=>{if(app.state.preview?.mode==='stack')$('#stack').click()};
+async function stageMenu(path){
+  desk.path=path;desk.stages=[];
+  const box=$('#stages');box.textContent='匹配阶段…';
+  try{
+    const {items}=await tod('stages',{paths:[path]});if(path!==desk.path)return;
+    desk.stages=items;box.replaceChildren();
+    for(const stage of ['T','SWR','BPR','BR','Doppler','BR2']){
+      const list=items.filter(i=>i.stage===stage);
+      let ctrl;
+      if(list.length>1){
+        ctrl=document.createElement('select');ctrl.setAttribute('aria-label',stage+' 子带');
+        ctrl.add(new Option(stage+' ▾',''));
+        for(const item of list){const opt=new Option(stageName(item),item.path);opt.title=item.path;ctrl.add(opt)}
+        ctrl.value=list.some(i=>i.path===path)?path:'';
+        ctrl.onchange=()=>{const p=ctrl.value;ctrl.value=list.some(i=>i.path===path)?path:'';if(p)changeProduct([p]);ctrl.blur()};
+      }else{
+        ctrl=deskButton(stage,()=>changeProduct([list[0].path]));ctrl.disabled=!list.length;
+      }
+      ctrl.dataset.stage=stage;ctrl.title=list.length?list.map(i=>i.path).join('\n'):'当前观测未找到此阶段';
+      ctrl.classList.toggle('active',app.state.stage===stage);box.append(ctrl);
+    }
+    syncPair();
+  }catch(e){if(path===desk.path)box.textContent=e.message}
+}
+function layerRows(s){
+  const key=JSON.stringify([s.stage,s.layers,s.layer_apply,s.layer_show,s.upstream.map(d=>d.stage),s.readonly]);
+  if(desk.layerKey===key)return;
+  desk.layerKey=key;
+  const box=$('#layers');box.replaceChildren();
+  const cell=text=>{const el=document.createElement('span');el.textContent=text;box.append(el)};
+  cell('图层');cell('显示');cell('剔除');
+  const rows=Object.entries(s.layers);
+  for(const doc of s.upstream)rows.push([doc.stage,'人工 '+doc.stage+' · 只读']);
+  if(!s.readonly)rows.push(['active','人工 '+s.stage+' · 当前']);
+  for(const [id,label] of rows){
+    cell(label);
+    for(const op of ['show','apply']){
+      const c=document.createElement('input');c.type='checkbox';c.dataset.layer=id;c.dataset.op=op;
+      c.setAttribute('aria-label',label+(op==='show'?' 显示':' 统计剔除'));
+      c.checked=id==='active'&&op==='show'?$('#showManual').checked:s['layer_'+op].includes(id);
+      c.onchange=()=>saveLayerSettings(op==='show');box.append(c);
+    }
+  }
+}
+async function saveLayerSettings(show){
+  const get=op=>Array.from(document.querySelectorAll('#layers input[data-op="'+op+'"]:checked'),c=>c.dataset.layer);
+  const visible=get('show'),apply=get('apply');
+  if(show){
+    $('#showManual').checked=visible.includes('active');
+    $('#showAuto').checked=visible.some(k=>k in app.state.layers);
+    $('#showUpstream').checked=app.state.upstream.some(d=>visible.includes(d.stage));
+  }else if(apply.some(k=>k in app.state.layers))$('#applyAuto').checked=true;
+  desk.layerKey='';
+  try{await action({action:'layers',apply,show:visible});renderAll();pollSpectrum(true)}
+  catch{applyState(await (await fetch('/api/state')).json())}
+}
+for(const [id,on] of [['showAll',true],['hideAll',false]])$('#'+id).onclick=()=>{
+  for(const c of document.querySelectorAll('#layers input[data-op=show]'))c.checked=on;
+  saveLayerSettings(true);
+};
+function updateDesk(s,prior){
+  const ro=s.readonly,busy=s.busy||!s.ready;
+  $('#toViewer').disabled=s.busy;$('#compare').disabled=busy;
+  $('#stageTitle').textContent=s.stage+' · '+(ro?'只读':'可标注');
+  $('#fileLabel').textContent=fileName(s.tod_input);
+  $('#fileLabel').title=s.tod_input||'';
+  $('.save-panel').hidden=ro;
+  $('#viewMode').disabled=busy||!s.mean_available;
+  if(!ro)$('#summary').textContent+='\n已检查 '+(s.document.reviewed_beams?.length||0)+'/19';
+  $('#viewMode').title=s.mean_available?'选择单束或按需计算 Mean':'19-beam Mean 需要完整的 19 束原生数据';
+  $('#beamSelect').disabled=busy||s.group.beams.length<2;
+  if(s.group.beams.join()!==Array.from($('#beamSelect').options,o=>o.value).join()){
+    $('#beamSelect').replaceChildren(...s.group.beams.map(b=>new Option(b,b)));$('#beamSelect').value=s.selected_beam;
+  }
+  if(ro){
+    if(!['inspect','pan','zoom-time','zoom-frequency'].includes(app.mode))setMode('inspect');
+    document.querySelectorAll('[data-mode]:not([data-mode=inspect],[data-mode=pan],[data-mode^=zoom]),#save,#undo,#savedInfo,#clearBeam,#qualityLabel,#qualityBeam,#both').forEach(b=>b.disabled=true);
+    $('#summary').textContent='只读 · '+s.shape.join(' × ')+'\n'+s.preview.products.map(p=>[p.stage,p.frame,p.unit].filter(Boolean).join(' · ')).join('\n')+'\n'+s.message;
+    if(s.warnings?.length)$('#summary').textContent+='\n'+s.warnings.join('\n');
+    if(s.preview.mode==='stack')for(const i of [0,1])$('#plotTitle'+i).textContent=(i?'B':'A')+' · '+s.preview.products[i].stage+' · Pol '+s.preview.pol+' − median';
+  }
+  if(!s.ready&&!s.busy)for(const cover of document.querySelectorAll('.loading-cover'))cover.querySelector('span').textContent=s.message;
+  if(s.ready&&s.tod_input&&desk.path!==s.tod_input)stageMenu(s.tod_input);
+  if(!s.ready)$('#save').disabled=true;
+  if(s.ready)for(const el of document.querySelectorAll('#stages [data-stage]')){
+    el.disabled=!desk.stages.some(i=>i.stage===el.dataset.stage);
+    el.classList.toggle('active',s.stage===el.dataset.stage);
+  }
+  if(s.ready&&s.preview?.products?.length===2&&$('#pairRow').hidden){$('#comparePol').value=s.preview.pol;$('#compare').click()}
+  if(!$('#pairRow').hidden&&(!prior||s.revision!==prior.revision||prior.busy!==s.busy))syncPair();
+  layerRows(s);
+  for(const c of document.querySelectorAll('#layers input,#showAll,#hideAll'))c.disabled=busy;
+}
+
+setMode('inspect');
+initLayout();drawSmoothStatus();
 new ResizeObserver(()=>{if(app.state?.ready)navigationChanged()}).observe($('.plot-stack'));
 poll();
 
 </script>
+<!-- quicklook -->
 </body>
 </html>

@@ -3,7 +3,7 @@
 中文完整操作说明见 [软件操作指南](docs/USER_GUIDE_CN.md)。
 
 This tool groups calibrated CRAFTS `*_T.fits` files by scan name and four-digit
-file serial, requires M01--M19, and shows two polarization waterfalls. Each
+file serial and shows two polarization waterfalls. The native editor starts with one beam. The mean and quicklook require M01--M19. Each
 beam's science-RFI masks (OneChannel-v2 OR science-eligible SAT1380) are applied
 before the 19-beam mean. The FITS files are never modified.
 The third panel shows the two polarization spectra after masking, calculated by
@@ -26,7 +26,20 @@ Dec+2654_22_09_arcdrift-M19_W_0007_T.fits
 In the native web UI, a beam may end early if its timestamps exactly match the
 start of the common time axis. Its missing tail is blank in single-beam view,
 and the mean uses the remaining valid samples. Each exported beam mask keeps
-its original record count. All 19 beam files are still required.
+its original record count.
+
+## Stripe quicklook
+
+Use Python 3.10+ with NumPy, Astropy, Pillow, Tornado and Matplotlib 3.5+.
+Set `STRIPE` to one calibrated T directory, `MANUAL` to its reviewed JSON and per-beam NPZ directory, and `SNAPSHOT` to a new output directory. Run the first command once, or reuse a compatible snapshot.
+
+```bash
+python quicklook.py "$STRIPE" "$MANUAL" "$SNAPSHOT"
+python crafts_tod_native_web.py --input-dir "$STRIPE" --mask-dir "$MANUAL" \
+  --quicklook-root "$SNAPSHOT" --address 127.0.0.1 --port 8997
+```
+
+Open **条带速览** to compare up to 49 files per page. Use ↑/↓ for pages, ←/→ for XX/YY, and F for browser-local bookmarks. Click to enlarge. Double-click a block to inspect the corresponding T samples. Esc returns to the previous view. The snapshot stays unchanged when you edit a mask. See the [Chinese guide](docs/USER_GUIDE_CN.md#stripe-quicklook) for multiple stripes, external automatic masks and save behavior.
 
 ## Run
 
@@ -100,7 +113,7 @@ python crafts_tod_visual_mask.py 2 --input-dir /path/to/stripe \
 
 ## Controls
 
-The native browser UI (1.16.0) supports record and channel guide lines, vertical
+The native browser UI (1.23.0) supports record and channel guide lines, vertical
 full-band time profiles, per-beam and per-file timers, and selectable save
 directories. Use `F/T/C` for frequency, time, and box masks, `W` to inspect spectra, and `E` to select a region.
 Press `D` to delete the selected region or enter drag-to-delete mode. Use `Q` to undo and `[/]` for adjacent beams. See the [browser guide](docs/USER_GUIDE_CN.md).
@@ -141,8 +154,7 @@ polarization unless `both pols` is checked.
 
 ## Output And Reuse
 
-Save writes one authoritative, compact JSON edit record plus 19 compressed,
-beam-specific NPZ products. Each NPZ contains only the dense manual mask
+The native editor writes a compact JSON edit record and compressed NPZ products for the beams listed in the save preview. Mean updates all 19 beams. Single updates the selected beam and other affected beams. Each NPZ contains only the dense manual mask
 (`0=retain`, `1=manual RFI science-bad`), exact frequency/MJD axes, input beam,
 nfile, review state, and JSON checksum. It deliberately does not copy or combine
 OneChannel/SAT1380; downstream modules combine those independent products when
@@ -175,6 +187,11 @@ python -m pytest -q test_crafts_tod_mask.py
 ```
 
 ## Update Log
+
+### 2026-12-18 — Native web UI 1.23.0 and service 1.12.0
+
+- Add first-pass stripe snapshots, bookmarked reviews and guarded navigation to the native T editor.
+- Include the supporting TOD workspace, stage-aware file selection and display smoothing needed by the current editor.
 
 ### 2026-11-30 — Native web UI 1.16.0
 

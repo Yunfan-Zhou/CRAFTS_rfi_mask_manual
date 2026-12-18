@@ -1,0 +1,305 @@
+<style>
+#ql{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#0e1925;color:var(--text);font-variant-numeric:tabular-nums}
+#ql[open]{display:flex;flex-direction:column}
+#ql .qlbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:9px 14px}
+#ql .qlbar strong{font-size:15px;margin-right:6px}
+#ql .qlbar button[aria-pressed=true]{background:#8be1d1;color:#092735;border-color:#8be1d1;font-weight:700}
+#ql select{max-width:min(390px,54vw)}
+#qlExit{margin-left:auto}
+#ql .qlmeta{display:flex;align-items:center;gap:9px;flex-wrap:wrap;background:#182a3a;padding:7px 15px;color:#c6d7e7}
+#qlScale{display:inline-flex;align-items:center;gap:7px;margin-left:auto}
+#qlRamp{width:145px;height:10px;border-radius:2px}
+#qlStage{overflow:auto;background:#edf3f6;flex:1;min-height:0;color:#23394b;padding:8px 12px}
+#qlGrid{height:100%;display:grid;grid-auto-flow:column;grid-template-columns:repeat(var(--cols),minmax(153px,1fr));grid-template-rows:23px repeat(var(--rows),minmax(96px,1fr)) 20px;column-gap:7px}
+#qlGrid .heading,#qlGrid .axis,.qltile{display:grid;grid-template-columns:48px minmax(0,1fr);text-align:center;align-items:center}
+#qlGrid .heading{font-size:11px;color:#06685f}
+#qlGrid .heading span,#qlGrid .axis{font-size:10px;color:#536b7e}
+#qlGrid .axis span{grid-column:2;display:flex;justify-content:space-between}
+.qltile{position:relative;align-items:stretch;min-height:0}
+.qltile .numbers{position:relative;text-align:right;padding-right:5px}
+.qltile .tick{position:absolute;right:5px;font-size:9px;line-height:1;transform:translateY(-50%);color:#4f6477}
+#ql .qmark{position:absolute;right:2px;top:14%;transform:translateY(-50%);padding:0 3px;background:transparent;border:none;color:#12384b;font-size:13px;font-weight:750;line-height:1;min-height:13px}
+#ql .qmark:hover,#ql .qmark.marked{background:#ffe4a2;color:#653900}
+.qltile .pct{position:absolute;right:5px;top:33%;font-size:10px;color:#00675e}
+.qltile .field{position:relative;background:#f7f9fa;overflow:hidden}
+.qltile img{position:absolute;left:0;top:0;width:100%;cursor:crosshair;user-select:none}
+.qltile.current .field{outline:2px solid #ffb336;outline-offset:0;z-index:1}
+#qlFocus{height:100%;padding:20px 4vw 26px;max-width:1500px;margin:auto;position:relative}
+#qlFocus .qltile{height:100%}
+#qlFocus .tick{font-size:11px}
+#qlFocus img{image-rendering:pixelated}
+#qlFocus .axis{display:flex;justify-content:space-between;margin-left:48px}
+#qlNotice{padding:12vh 10%;font-size:15px;text-align:center}
+#qlFoot{padding:8px 14px;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+#qlStatus{color:#ffda90;flex:1;min-width:260px}
+#qlHelp{color:#b5c8d8}
+#qlList{color:#ffe3a3}
+#qlStar{color:var(--warn)}
+</style>
+<dialog id="ql" aria-label="首轮 RFI 条带速览">
+  <div class="qlbar">
+    <strong>条带速览</strong>
+    <button id="qlPrev" aria-label="上一页">↑</button>
+    <select id="qlPages" aria-label="条带与文件范围"></select>
+    <button id="qlNext" aria-label="下一页">↓</button>
+    <button id="qlXX">← XX</button><button id="qlYY">YY →</button>
+    <select id="qlList" aria-label="待复查清单"></select>
+    <button id="qlExit">返回标注　Esc</button>
+  </div>
+  <div class="qlmeta">
+    <b id="qlDate">首轮快照</b> · 不含后续编辑　 19 束均值 · 按文件扣时间中位数　 灰色为无有效值　 % 屏蔽率
+    <span id="qlScale">ΔT (K) <span id="qlLow"></span><i id="qlRamp"></i><span id="qlHigh"></span></span>
+  </div>
+  <div id="qlStage">
+    <div id="qlNotice" role="status"></div>
+    <div id="qlGrid" hidden></div>
+    <div id="qlFocus" hidden></div>
+  </div>
+  <div id="qlFoot">
+    <button id="qlBack" hidden>返回整页</button>
+    <button id="qlStar">☆ 待复查　F</button>
+    <span id="qlStatus"></span>
+    <span id="qlHelp">单击放大 · 双击定位到 T 标注 · ↑↓ 翻页</span>
+  </div>
+</dialog>
+<script>
+(()=>{
+  const dialog=$('#ql'),grid=$('#qlGrid'),focus=$('#qlFocus'),stage=$('#qlStage');
+  const menu=$('#qlPages'),list=$('#qlList'),status=$('#qlStatus'),notice=$('#qlNotice');
+  const storage='crafts.quicklook.stars.v1';
+  let pages=[],index=0,pol=0,active=0,data=null,zoom=false,opening=false,returning=false;
+  const recent=new Map();
+  let stars=new Set(),delay,offset=[0,0],request=0,loading=false;
+  const name=p=>(p.id==null?'':p.id+' · ')+p.stripe.replace('__',' · ');
+  const key=(p,n)=>p.key+'/'+n;
+  const mark=i=>key(pages[index],data.files[i].serial);
+  const label=i=>'文件 '+Number(data.files[i].serial)+' · '+(pol?'YY':'XX');
+  const make=(tag,cls,text='')=>{
+    const el=document.createElement(tag);el.className=cls;el.textContent=text;return el;
+  };
+  function readStars(){
+    try{stars=new Set(JSON.parse(localStorage.getItem(storage)||'[]'))}catch{}
+  }
+  function bookmarks(){
+    list.replaceChildren(new Option('待复查',''));
+    pages.forEach((p,j)=>p.files.forEach((n,i)=>{
+      if(stars.has(key(p,n)))list.add(new Option(name(p)+' · 文件 '+Number(n),j+'/'+i));
+    }));
+    list.options[0].textContent='★ 待复查  '+(list.length-1);
+    list.disabled=list.length===1;
+    if(!data)return;
+    dialog.querySelectorAll('.qmark').forEach(b=>{
+      const i=Number(b.dataset.file),on=stars.has(mark(i));
+      b.classList.toggle('marked',on);
+      b.textContent=(on?'★ ':'')+Number(data.files[i].serial);
+      b.setAttribute('aria-pressed',on);
+    });
+    $('#qlStar').textContent=stars.has(mark(active))?'★ 移出清单　F':'☆ 待复查　F';
+  }
+  function toggle(i){
+    if(!data||opening)return;
+    select(i);readStars();
+    const id=mark(i);
+    if(stars.has(id))stars.delete(id);else stars.add(id);
+    try{localStorage.setItem(storage,JSON.stringify([...stars]))}
+    catch{status.textContent='浏览器无法保存清单，本次收藏只在当前窗口有效'}
+    bookmarks();
+  }
+  function select(i){
+    active=i;
+    dialog.querySelectorAll('.qltile').forEach(el=>el.classList.toggle('current',Number(el.dataset.file)===i));
+    $('#qlStar').textContent=stars.has(mark(i))?'★ 移出清单　F':'☆ 待复查　F';
+    status.textContent=label(i)+' · 屏蔽 '+data.files[i].pct[pol].toFixed(2)+'%';
+  }
+  function locate(e,img,file){
+    const r=img.getBoundingClientRect(),x=Math.max(0,Math.min(.999999,(e.clientX-r.left)/r.width));
+    const y=Math.max(0,Math.min(.999999,(e.clientY-r.top)/r.height));
+    const [dt]=data.block,col=Math.floor(x*(data.edges.length-1)),row=Math.floor(y*Math.ceil(file.nt/dt));
+    const t=row*dt,end=Math.min(t+dt,file.nt)-1;
+    const a=data.edges[col],b=data.edges[col+1];
+    return {col,row,t,end,f:(a+b)/2,text:a.toFixed(3)+'–'+b.toFixed(3)+' MHz · Record '+t+'–'+end};
+  }
+  function tile(i){
+    const file=data.files[i],el=make('div','qltile'),numbers=make('div','numbers');
+    el.dataset.file=i;
+    const button=make('button','qmark');button.dataset.file=i;button.title='切换待复查 · 文件 '+Number(file.serial);
+    button.onclick=()=>toggle(i);
+    numbers.append(button,make('span','pct',file.pct[pol].toFixed(2)+'%'));
+    for(let t=0;t<file.nt;t+=512){
+      const tick=make('span','tick',t);tick.style.top=(t?t/data.nt*100:4)+'%';numbers.append(tick);
+    }
+    const field=make('div','field'),img=make('img','');
+    img.alt=label(i);img.src='data:image/png;base64,'+file.images[pol];img.draggable=false;
+    img.style.height=100*file.nt/data.nt+'%';
+
+    img.onpointermove=e=>{
+      if(!opening&&active!==i)select(i);
+      if(!opening)status.textContent=label(i)+' · '+locate(e,img,file).text;
+    };
+    img.onclick=e=>{
+      if(opening)return;
+      select(i);clearTimeout(delay);
+      const point=locate(e,img,file);
+      status.textContent=label(i)+' · '+point.text;
+      if(e.detail===1&&!zoom)delay=setTimeout(()=>showFocus(i),310);
+    };
+    img.ondblclick=e=>{clearTimeout(delay);jump(i,locate(e,img,file))};
+    field.append(img);el.append(numbers,field);return el;
+  }
+  function axis(){
+    const el=make('div','axis'),span=make('span','');
+    span.append(make('b','',data.edges[0].toFixed(1)),make('b','','MHz'),make('b','',data.edges.at(-1).toFixed(1)));
+    el.append(span);return el;
+  }
+  function showFocus(i){
+    if(!data)return;
+    if(!zoom)offset=[stage.scrollLeft,stage.scrollTop];
+    zoom=true;grid.hidden=true;focus.hidden=false;$('#qlBack').hidden=false;
+    focus.replaceChildren(tile(i),axis());stage.scrollTo(0,0);select(i);bookmarks();
+  }
+  function draw(){
+    clearTimeout(delay);
+    const rows=data.files.length<=28?4:7,cols=Math.ceil(data.files.length/rows);
+    grid.style.setProperty('--cols',cols);grid.style.setProperty('--rows',rows);
+    grid.replaceChildren();focus.replaceChildren();
+    for(let c=0;c<cols;c++){
+      const i=c*rows,end=Math.min(i+rows,data.files.length),p=pages[index];
+      const heading=make('div','heading');
+      heading.append(make('span','','Record'),make('b','',p.window+p.files[i]+(end>i+1?' – '+p.window+p.files[end-1]:'')));
+      grid.append(heading);
+      for(let j=i;j<end;j++)grid.append(tile(j));
+      const footer=axis();footer.style.gridRow=rows+2;footer.style.gridColumn=c+1;grid.append(footer);
+    }
+    grid.hidden=zoom;focus.hidden=!zoom;$('#qlBack').hidden=!zoom;
+    if(zoom)showFocus(active);
+    else{select(active);bookmarks();stage.scrollTo(...offset)}
+    $('#qlXX').setAttribute('aria-pressed',!pol);$('#qlYY').setAttribute('aria-pressed',!!pol);
+  }
+  function back(){
+    clearTimeout(delay);
+    if(opening)return;
+    if(zoom&&data){zoom=false;draw();return}
+    returning=false;dialog.close();
+  }
+  async function get(url){
+    const response=await fetch(url,{cache:'no-store'}),body=await response.json();
+    if(!response.ok)throw Error(body.error||'读取失败');
+    return body;
+  }
+  async function load(j,i=0,enlarge=false){
+    if(opening){menu.selectedIndex=index;return}
+    if(!pages[j])return;
+    clearTimeout(delay);
+    if(data&&index===j){if(enlarge)showFocus(i);return}
+    const seq=++request;
+    index=j;active=i;data=null;offset=[0,0];zoom=enlarge;
+    menu.selectedIndex=j;$('#qlPrev').disabled=j===0;$('#qlNext').disabled=j===pages.length-1;
+    $('#qlDate').textContent='首轮快照 '+pages[j].stamp;
+    $('#qlBack').hidden=grid.hidden=focus.hidden=$('#qlScale').hidden=true;
+    $('#qlStar').disabled=true;status.textContent='';notice.hidden=false;notice.textContent='正在读取首轮速览…';
+    try{
+      const result=recent.get(j)||await get('/api/quicklook?page='+j);
+      if(seq!==request)return;
+      recent.delete(j);recent.set(j,result);
+      if(recent.size>2)recent.delete(recent.keys().next().value);
+      data=result;
+      $('#qlLow').textContent=data.bounds[0].toFixed(2);$('#qlHigh').textContent=data.bounds[1].toFixed(2);
+      $('#qlRamp').style.background='linear-gradient(to right,'+data.colors.map(c=>'rgb('+c.join(',')+')').join(',')+')';
+      notice.hidden=true;$('#qlScale').hidden=false;$('#qlStar').disabled=false;draw();
+    }catch(e){if(seq===request){data=null;notice.textContent=e.message}}
+  }
+  function polarization(value){
+    if(opening||value===pol)return;
+    pol=value;
+    if(!zoom)offset=[stage.scrollLeft,stage.scrollTop];
+    if(data)draw();
+  }
+  async function jump(i,point){
+    if(opening||!data)return;
+    const s=app.state;
+    if(s?.dirty){status.textContent='有未保存的标注，先返回标注页保存或恢复，再跳转。';return}
+    if(!s||s.busy||app.scopePending||desk.busy){status.textContent='当前任务忙，请稍候再试';return}
+    opening=true;app.scopePending=true;
+    const file=data.files[i];active=i;
+    status.textContent='正在载入 T · '+label(i)+' · '+point.text;
+    try{
+      const {state}=await action({action:'quicklook_open',page:index,serial:file.serial,
+        row:point.row,col:point.col,revision:s.revision},{apply:false});
+      app.scopePending=false;applyState(state);
+      if(!state.ready||state.readonly||state.stage!=='T'||state.group.serial!==file.serial||
+         state.group.scan!==pages[index].scan||point.end>=state.shape[0]||
+         point.f<state.frequency_range[0]||point.f>state.frequency_range[1])throw Error('原生网格与快照不符，无法定位');
+      desk.pair=[state.tod_input];$('#pairRow').hidden=true;$('#compare').classList.remove('active');
+      setMode('inspect');rememberView();app.colorRanges=[null,null];extraction.region=null;
+      selectGuideChannel(channelAt(point.f));
+      const t=Math.floor((point.t+point.end)/2);
+      app.referenceRecord=t;
+      app.view=constrainView({f0:point.f-3,f1:point.f+3,t0:t-128,t1:t+128},state);
+      selectSource('record');navigationChanged(true);
+      returning=true;dialog.close();$('#quicklook').textContent='返回速览';
+      toast(label(i)+' · '+point.text+' · '+state.selected_beam);
+    }catch(e){status.textContent=e.message}
+    finally{app.scopePending=false;opening=false}
+  }
+  function pageFor(s){
+    return pages.findIndex(p=>p.scan===s?.group.scan&&p.files.includes(s.group.serial)&&
+      s.group.key.startsWith(p.scan+'__'+p.window+'__')&&
+      (s.idrift==null||p.id==null||p.id===s.idrift));
+  }
+  async function open(){
+    if(dialog.open||opening||loading)return;
+    dialog.showModal();syncReviewTimers(null);readStars();bookmarks();
+    if(data){
+      const s=app.state;
+      if(!returning&&s?.group.key!==lastEditor){
+        const hit=pageFor(s);
+        if(hit===index){zoom=false;active=pages[hit].files.indexOf(s.group.serial);draw()}
+        else if(hit>=0)load(hit,pages[hit].files.indexOf(s.group.serial));
+      }
+      return;
+    }
+    loading=true;
+    try{
+      pages=(await get('/api/quicklook')).pages;
+      if(!pages.length){
+        for(const id of ['#qlPrev','#qlNext','#qlStar','#qlXX','#qlYY','#qlPages'])$(id).disabled=true;
+        $('#qlScale').hidden=true;
+        notice.textContent='未配置首轮快照。启动标注服务时，使用 --quicklook-root 指定速览目录。';
+        return;
+      }
+      menu.replaceChildren(...pages.map((p,j)=>new Option(name(p)+' / '+p.window+p.files[0]+'–'+p.files.at(-1),j)));
+      const s=app.state;
+      const hit=pageFor(s);
+      bookmarks();load(Math.max(0,hit),hit<0?0:pages[hit].files.indexOf(s.group.serial));
+    }catch(e){notice.textContent=e.message}
+    finally{loading=false}
+  }
+  $('#quicklook').onclick=open;
+  $('#qlExit').onclick=()=>{if(!opening){clearTimeout(delay);returning=false;dialog.close()}};
+  let lastEditor;
+  dialog.onclose=()=>{clearTimeout(delay);lastEditor=app.state?.group.key;syncReviewTimers(app.state);if(!returning)$('#quicklook').textContent='条带速览'};
+  dialog.oncancel=e=>{e.preventDefault();back()};
+  menu.onchange=()=>{dialog.focus();load(menu.selectedIndex)};
+  list.onchange=()=>{
+    const v=list.value;list.selectedIndex=0;dialog.focus();
+    if(v){const [j,i]=v.split('/').map(Number);load(j,i,true)}
+  };
+  $('#qlPrev').onclick=()=>load(index-1);$('#qlNext').onclick=()=>load(index+1);
+  $('#qlXX').onclick=()=>polarization(0);$('#qlYY').onclick=()=>polarization(1);
+  $('#qlBack').onclick=back;$('#qlStar').onclick=()=>toggle(active);
+  addEventListener('keydown',e=>{
+    if(!dialog.open)return;
+    if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
+    if(e.target===list&&(e.key==='ArrowDown'||e.key==='ArrowUp'))return;
+    const act={ArrowUp:()=>load(index-1),ArrowDown:()=>load(index+1),ArrowLeft:()=>polarization(0),
+      ArrowRight:()=>polarization(1),f:()=>toggle(active),F:()=>toggle(active),Escape:back}[e.key];
+    if(act){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat&&!opening)act()}
+  },true);
+  addEventListener('keydown',e=>{
+    if(returning&&!e.target.closest('input,textarea,select')&&e.key==='Escape'&&!e.repeat&&!e.defaultPrevented&&!document.querySelector('dialog[open]')&&
+       $('#saveConfirm').hidden&&!app.scopePending&&!app.drag&&!app.profileDrag&&!app.colorDrag){
+      e.preventDefault();open();
+    }
+  });
+})();
+</script>

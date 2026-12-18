@@ -4,7 +4,7 @@
 
 本软件用于检查定标完成后的 CRAFTS `*_T.fits` 时频数据，并通过浏览器交互式绘制手动 RFI mask。数据和 mask 始终留在服务器上；本地 Mac 只通过 SSH 端口转发接收网页和压缩后的瀑布图，因此不需要 XQuartz，也不需要把 19 beam FITS 下载到本地。
 
-一个 nfile 必须包含同一扫描、同一窗口和同一四位编号的 M01--M19：
+生成速览或查看 19-beam Mean 需要同一扫描、同一窗口和同一四位编号的 M01--M19。单束编辑可打开不完整的组。文件命名如下。
 
 ```text
 <scan>_arcdrift-M01_<window>_<nfile>_T.fits
@@ -12,7 +12,7 @@
 <scan>_arcdrift-M19_<window>_<nfile>_T.fits
 ```
 
-网页版允许个别 beam 提前结束。只要该 beam 的频率轴匹配，且 MJD 序列与公共时间轴的开头完全一致，仍可打开这个 nfile。单 beam 视图中缺少的尾部记录显示为空，Mean 在这些位置只使用有有效样本的 beam。保存时，每个 beam 的 NPZ 使用该 beam 原有的记录数和 MJD。整份 beam FITS 缺失或时间轴中间有缺口时，加载会报错。
+网页版允许个别 beam 提前结束。只要该 beam 的频率轴匹配，且 MJD 序列与公共时间轴的开头完全一致，仍可打开这个 nfile。单 beam 视图中缺少的尾部记录显示为空，Mean 在这些位置只使用有有效样本的 beam。保存时，每个 beam 的 NPZ 使用该 beam 原有的记录数和 MJD。时间轴中间有缺口时，不能按短尾处理。
 
 程序可显示：
 
@@ -73,6 +73,32 @@ ssh -N -L 8997:127.0.0.1:8997 crafts
 浏览器打开 `http://127.0.0.1:8997/`。如果暂时允许缺少自动 mask，可去掉 `--require-all-auto-masks`；缺失的层会记录为 warning，而不会被伪装成零 mask。
 
 主要 Python 依赖为 NumPy、Astropy、Pillow 和 Tornado；传统桌面界面还需要 Matplotlib。推荐 Python 3.10 或更高版本。
+
+<a id="stripe-quicklook"></a>
+
+### 2.3 条带速览
+
+首轮检查完成后，使用 Python 3.10 或更新版本生成快照。需要 NumPy、Astropy、Pillow、Tornado 和 Matplotlib 3.5 或更新版本。已经有兼容快照时可以直接启动标注服务。
+
+```bash
+python quicklook.py "$STRIPE" "$MANUAL" "$SNAPSHOT" \
+  --one-channel "$ONECHANNEL" --sat1380 "$SAT1380"
+python crafts_tod_native_web.py --input-dir "$STRIPE" --mask-dir "$MANUAL" \
+  --one-channel-dir "$ONECHANNEL" --sat1380-dir "$SAT1380" \
+  --require-all-auto-masks --quicklook-root "$SNAPSHOT" --port 8997
+```
+
+- `STRIPE` 指向单条带的定标 T 目录，`MANUAL` 指向已完成的 JSON 和 19 束人工 NPZ。自动产品在条带的标准子目录时可以省略两个自动目录参数。生成时可加 `--nfile 0027` 测试单个文件。请给新快照使用新目录，现有记录不会被覆盖。
+- `SNAPSHOT` 可以指向含 `records/<nfile>/record.json` 和 `display.npz` 的单条带目录。多条带可指向含 `manifest.json` 的目录，按 `rows` 顺序展示。每行的 `output` 是该目录内指向单条带快照的相对路径，`files` 是升序四位字符串数组。例如 `{"rows":[{"output":"stripe1","files":["0001","0002"]}]}`。可选的 `time` 记录批次日期，行内可带 `id` 和 `stripe`（扫描名或扫描名加 `__YYYYMMDD`）。
+- 额外可编辑条带需要逐个指定 `--editor-stripe INPUT MASK ONECHANNEL SAT1380`。用 `--save-root` 限制各条带的标注目录。使用多个 `--tod-root` 时列出全部可查看的 T 目录，包括首条带。查看根目录和保存根目录只开放需要的路径。多个浏览器窗口共享当前编辑任务。
+
+在顶部点击「条带速览」。每列从上往下读，下一列从顶部继续。每个文件的 record 从 0 开始。按 ↑ ↓ 切换目录页，按 ← → 选择 XX 和 YY。将鼠标移到瀑布图上可查看文件号、频率及 record 范围。
+
+- 单击放大，双击按所点分块的中心定位到 T 标注页。优先沿用当前束，短尾时选择覆盖该块的束。原始 T 路径、大小和修改时间必须与快照匹配。未配置唯一对应 T 组时仍可浏览和收藏。跳转前需处理未保存的修改。
+- 按 Esc 或点「返回速览」回到原位置。放大状态按 Esc 可回到整页。标注页本身仍沿用原生坐标方向。
+- 在速览中指向文件按 F 或点文件序号，可加入或移出待复查清单。收藏只在当前浏览器站点保留，XX 和 YY 共用，不修改 mask、检查状态或质量评级。标注页的 F 仍用于标记频率。
+
+快照在原生像素上逐束剔除 OneChannel、SAT1380 科学层和已保存人工层的并集，再对有效束求均值。每 8 条记录和 32 个通道合成一个显示块。每个文件、偏振和频率块独立减去时间中位数，同页 XX 和 YY 共用温差色阶。百分数是被上述三层并集标记的原生束样本占比。灰色表示没有有效样本。稳定窄线或单束异常可能被弱化。请回看原生数据再决定是否补标。快照不会随保存操作更新。
 
 ## 3. 界面快速上手
 
@@ -166,7 +192,7 @@ Y 轴会随当前可见频率窗口自动更新，Pol0 和 Pol1 共用同一范�
 
 ## 5. 保存逻辑和文件命名
 
-默认保存目录由 `--mask-dir` 指定。右栏显示实际 JSON 路径，可在 `--save-root` 内选择其他输出目录。打开 nfile 会自动读取当前目录的已有 JSON，补标并确认保存后更新同一份标注。「清空本 beam」只清除当前 nfile、当前 beam 的专属区域，保存前可以撤销。每个 nfile 写出一个 JSON 和 19 个逐 beam NPZ。
+默认保存目录由 `--mask-dir` 指定。右栏显示实际 JSON 路径，可在 `--save-root` 内选择其他输出目录。打开 nfile 会自动读取当前目录的已有 JSON，补标并确认保存后更新同一份标注。「清空本 beam」只清除当前 nfile、当前 beam 的专属区域，保存前可以撤销。每个 nfile 保存组级 JSON。Mean 更新 19 个逐束 NPZ，Single 更新当前束及其他受到编辑影响的束，具体文件以确认框为准。逐束产品引用同目录下 `.review_history/` 中的相应 JSON 版本。
 
 JSON 示例：
 
