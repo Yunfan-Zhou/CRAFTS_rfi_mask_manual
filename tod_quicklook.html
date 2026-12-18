@@ -35,6 +35,26 @@
 #qlHelp{color:#b5c8d8}
 #qlList{color:#ffe3a3}
 #qlStar{color:var(--warn)}
+#ql .qlbar{padding:6px 12px}
+#ql .qlmodes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:0 12px 6px}
+#ql .qlmodes button{display:block;text-align:left;white-space:normal;padding:5px 9px}
+#ql .qlmodes small{display:block;font-size:12px;font-weight:400;margin-top:2px}
+#ql .qlmodes button[aria-pressed=true]{background:#91e1d3;color:#07373c}
+#ql [hidden]{display:none!important}
+#ql #qlGrid{grid-template-columns:repeat(var(--cols),minmax(178px,1fr))}
+#ql #qlGrid.fit{grid-template-columns:repeat(var(--cols),minmax(0,1fr));grid-template-rows:22px repeat(var(--rows),minmax(56px,1fr)) 19px}
+#qlGrid.fit .tick:nth-of-type(even):not(:nth-of-type(2)){display:none}
+#qlGrid.fit .pct{top:27%;font-size:9px}
+#qlGrid.fit .qmark{top:17%;font-size:11px}
+#qlPlot{border:0;padding:0;max-width:98vw;background:white}
+#qlPlot::backdrop{background:#071a28b8}
+#qlPlot img{display:block;max-height:86vh;max-width:96vw}
+#qlPlot form{display:flex;align-items:center;justify-content:space-between;color:white;background:#102a3b;padding:5px 10px}
+#ql .qlmeta{font-size:12px;padding:5px 14px}
+#qlPages{max-width:32vw}
+#qlList{max-width:16vw}
+#ql button:disabled{opacity:.45}
+@media(max-width:780px){#ql .qlmodes{grid-template-columns:1fr 1fr}#qlHelp{display:none}}
 </style>
 <dialog id="ql" aria-label="首轮 RFI 条带速览">
   <div class="qlbar">
@@ -42,13 +62,24 @@
     <button id="qlPrev" aria-label="上一页">↑</button>
     <select id="qlPages" aria-label="条带与文件范围"></select>
     <button id="qlNext" aria-label="下一页">↓</button>
+    <button id="qlT">Q　T</button><button id="qlSWR">W　SWR</button><button id="qlBPR">E　BPR</button>
     <button id="qlXX">← XX</button><button id="qlYY">YY →</button>
+    <button id="qlFit" title="在全图和适宽之间切换">全图</button>
+    <select id="qlFind" aria-label="定位文件"><option>定位</option></select>
+    <button id="qlProfiles" hidden>曲线</button>
     <select id="qlList" aria-label="待复查清单"></select>
     <button id="qlExit">返回标注　Esc</button>
   </div>
+  <div class="qlmodes" aria-label="按偏振、频率块分别计算时间中值">
+    <button>0　不减中值<small>保留当前阶段的温度，查亮斑和负值</small></button>
+    <button>1　逐文件<small>各文件单独减中值，查局部弱干扰</small></button>
+    <button>2　每列<small>同列最多 7 个文件共用中值，看跨文件变化</small></button>
+    <button>3　整条带<small>整条带跨页共用中值，看背景漂移</small></button>
+  </div>
+  <dialog id="qlPlot"><form method="dialog"><b>时间曲线对照</b><button>关闭　Esc</button></form><img alt="条带复核曲线"></dialog>
   <div class="qlmeta">
-    <b id="qlDate">首轮快照</b> · 不含后续编辑　 19 束均值 · 按文件扣时间中位数　 灰色为无有效值　 % 屏蔽率
-    <span id="qlScale">ΔT (K) <span id="qlLow"></span><i id="qlRamp"></i><span id="qlHigh"></span></span>
+    <b id="qlDate">首轮快照</b> · 19 束均值 · 仅首轮自动和手动 RFI 掩膜 · 灰色无有效值 · % 屏蔽率
+    <span id="qlScale"><span id="qlUnit">ΔT (K)</span> <span id="qlLow"></span><i id="qlRamp"></i><span id="qlHigh"></span></span>
   </div>
   <div id="qlStage">
     <div id="qlNotice" role="status"></div>
@@ -68,7 +99,10 @@
   const menu=$('#qlPages'),list=$('#qlList'),status=$('#qlStatus'),notice=$('#qlNotice');
   const storage='crafts.quicklook.stars.v1';
   let pages=[],index=0,pol=0,active=0,data=null,zoom=false,opening=false,returning=false;
-  const recent=new Map();
+  const recent=new Map(),stages=['t','swr','bpr'],modes=['raw','file','column','stripe'];
+  const buttons=stages.map(k=>$('#ql'+k.toUpperCase())),mButtons=[...dialog.querySelectorAll('.qlmodes button')];
+  const modeFor={t:'column',swr:'column',bpr:'raw'},find=$('#qlFind'),plot=$('#qlPlot');
+  let source='t';
   let stars=new Set(),delay,offset=[0,0],request=0,loading=false;
   const name=p=>(p.id==null?'':p.id+' · ')+p.stripe.replace('__',' · ');
   const key=(p,n)=>p.key+'/'+n;
@@ -159,15 +193,17 @@
   }
   function draw(){
     clearTimeout(delay);
-    const rows=data.files.length<=28?4:7,cols=Math.ceil(data.files.length/rows);
+    const rows=Math.min(data.rows,data.files.length),cols=Math.ceil(data.files.length/rows);
     grid.style.setProperty('--cols',cols);grid.style.setProperty('--rows',rows);
     grid.replaceChildren();focus.replaceChildren();
     for(let c=0;c<cols;c++){
       const i=c*rows,end=Math.min(i+rows,data.files.length),p=pages[index];
       const heading=make('div','heading');
       heading.append(make('span','','Record'),make('b','',p.window+p.files[i]+(end>i+1?' – '+p.window+p.files[end-1]:'')));
-      grid.append(heading);
-      for(let j=i;j<end;j++)grid.append(tile(j));
+      heading.style.gridColumn=c+1;heading.style.gridRow=1;grid.append(heading);
+      for(let j=i;j<end;j++){
+        const cell=tile(j);cell.style.gridRow=j-i+2;cell.style.gridColumn=c+1;grid.append(cell);
+      }
       const footer=axis();footer.style.gridRow=rows+2;footer.style.gridColumn=c+1;grid.append(footer);
     }
     grid.hidden=zoom;focus.hidden=!zoom;$('#qlBack').hidden=!zoom;
@@ -190,24 +226,65 @@
     if(opening){menu.selectedIndex=index;return}
     if(!pages[j])return;
     clearTimeout(delay);
-    if(data&&index===j){if(enlarge)showFocus(i);return}
+    const page=pages[j],same=j===index;
+    if(!page.stages.includes(source))source='t';
+    const mode=modeFor[source],cacheKey=[j,source,mode].join('/');
+    if(data&&same&&data.stage===source&&data.mode===mode){if(enlarge)showFocus(i);return}
+    if(!same)offset=[0,0];
+    else if(!zoom&&data)offset=[stage.scrollLeft,stage.scrollTop];
+    buttons.forEach((el,n)=>{
+      el.disabled=!page.stages.includes(stages[n]);el.setAttribute('aria-pressed',stages[n]===source);
+      el.title=el.disabled?'当前快照没有此阶段':'';
+    });
+    mButtons.forEach((el,n)=>el.setAttribute('aria-pressed',modes[n]===mode));
+    $('#qlProfiles').hidden=!page.profiles;
+    find.replaceChildren(new Option('定位',''),...page.files.map((n,k)=>new Option(n,k)));
+    $('#qlUnit').textContent=mode==='raw'?'T (K)':'ΔT (K)';
     const seq=++request;
-    index=j;active=i;data=null;offset=[0,0];zoom=enlarge;
+    index=j;active=i;data=null;zoom=enlarge;
     menu.selectedIndex=j;$('#qlPrev').disabled=j===0;$('#qlNext').disabled=j===pages.length-1;
-    $('#qlDate').textContent='首轮快照 '+pages[j].stamp;
+    $('#qlDate').textContent='首轮快照 '+page.stamp+' · '+source.toUpperCase();
     $('#qlBack').hidden=grid.hidden=focus.hidden=$('#qlScale').hidden=true;
     $('#qlStar').disabled=true;status.textContent='';notice.hidden=false;notice.textContent='正在读取首轮速览…';
     try{
-      const result=recent.get(j)||await get('/api/quicklook?page='+j);
+      const result=recent.get(cacheKey)||await get('/api/quicklook?page='+j+'&stage='+source+'&mode='+mode);
       if(seq!==request)return;
-      recent.delete(j);recent.set(j,result);
-      if(recent.size>2)recent.delete(recent.keys().next().value);
+      recent.delete(cacheKey);recent.set(cacheKey,result);
+      if(recent.size>4)recent.delete(recent.keys().next().value);
       data=result;
       $('#qlLow').textContent=data.bounds[0].toFixed(2);$('#qlHigh').textContent=data.bounds[1].toFixed(2);
       $('#qlRamp').style.background='linear-gradient(to right,'+data.colors.map(c=>'rgb('+c.join(',')+')').join(',')+')';
       notice.hidden=true;$('#qlScale').hidden=false;$('#qlStar').disabled=false;draw();
     }catch(e){if(seq===request){data=null;notice.textContent=e.message}}
   }
+  function changeSource(k){
+    if(!pages[index]?.stages.includes(k)||opening)return;
+    source=k;load(index,active,zoom);
+  }
+  function changeMode(m){
+    if(!pages[index]||opening)return;
+    modeFor[source]=m;load(index,active,zoom);
+  }
+  buttons.forEach((el,i)=>el.onclick=()=>changeSource(stages[i]));
+  mButtons.forEach((el,i)=>el.onclick=()=>changeMode(modes[i]));
+  find.onchange=()=>{
+    if(data&&find.value!=='')showFocus(Number(find.value));
+    find.selectedIndex=0;dialog.focus();
+  };
+  $('#qlFit').onclick=()=>{
+    if(zoom)back();
+    const fit=grid.classList.toggle('fit');
+    $('#qlFit').textContent=fit?'适宽':'全图';
+    stage.scrollTo(0,0);
+  };
+  $('#qlProfiles').onclick=async()=>{
+    const page=index;
+    try{
+      const result=await get('/api/quicklook?page='+page+'&profiles=1');
+      if(page!==index||!dialog.open||plot.open)return;
+      plot.querySelector('img').src='data:image/png;base64,'+result.png;plot.showModal();
+    }catch(e){status.textContent=e.message}
+  };
   function polarization(value){
     if(opening||value===pol)return;
     pol=value;
@@ -288,9 +365,18 @@
   $('#qlXX').onclick=()=>polarization(0);$('#qlYY').onclick=()=>polarization(1);
   $('#qlBack').onclick=back;$('#qlStar').onclick=()=>toggle(active);
   addEventListener('keydown',e=>{
-    if(!dialog.open)return;
+    if(!dialog.open||plot.open)return;
     if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
-    if(e.target===list&&(e.key==='ArrowDown'||e.key==='ArrowUp'))return;
+    if((e.target===list||e.target===find)&&(e.key==='ArrowDown'||e.key==='ArrowUp'))return;
+    const key=e.key.toLowerCase();
+    const shortcut={'q':'t','w':'swr','e':'bpr'}[key];
+    if(shortcut||/^[0-3]$/.test(key)||key===' '){
+      e.preventDefault();e.stopImmediatePropagation();
+      if(e.repeat||opening)return;
+      if(shortcut)changeSource(shortcut);
+      else changeMode(modes[key===' '?(modes.indexOf(modeFor[source])+1)%4:Number(key)]);
+      return;
+    }
     const act={ArrowUp:()=>load(index-1),ArrowDown:()=>load(index+1),ArrowLeft:()=>polarization(0),
       ArrowRight:()=>polarization(1),f:()=>toggle(active),F:()=>toggle(active),Escape:back}[e.key];
     if(act){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat&&!opening)act()}

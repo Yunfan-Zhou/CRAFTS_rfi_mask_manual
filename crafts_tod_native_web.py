@@ -32,7 +32,7 @@ import tornado.ioloop
 import tornado.web
 import tod_inspector
 import tod_authoring as authoring
-from tod_quicklook import Quicklook
+from tod_quicklook import Quicklook, profile_png
 
 from crafts_tod_mask import (
     _read_axes,
@@ -60,7 +60,7 @@ from crafts_tod_mask import (
 )
 
 
-APP_VERSION = "manual-rfi-web-1.12.0"
+APP_VERSION = "manual-rfi-web-1.13.0"
 DEFAULT_INPUT_DIR = Path(
     "/data71/common_storage/zhouyunfan/test_codex20260722/oldpipeline/test_all/"
     "gzn_20260831/five_stripes_current_modules_0001_0010_v2/server_data/"
@@ -1442,7 +1442,13 @@ class QuicklookHandler(BaseHandler):
             self.write_json({"pages": catalog.pages})
             return
         try:
-            result = await self.state.worker(catalog.render, int(page))
+            if self.get_argument("profiles", None) == "1":
+                _, directory = catalog.page(int(page))
+                result = {"png": await self.state.worker(profile_png, directory)}
+            else:
+                result = await self.state.worker(
+                    catalog.render, int(page), self.get_argument("stage", "t"),
+                    self.get_argument("mode", None))
         except Exception as exc:
             self.write_json({"error": f"无法读取速览快照 · {exc}"}, 400)
             return
