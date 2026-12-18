@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import re
+import warnings
 
 import numpy as np
 from PIL import Image
@@ -35,10 +36,65 @@ def encode(grid, bounds, palette):
     return base64.b64encode(stream.getvalue()).decode("ascii")
 
 
+ROWS, COLUMNS = 7, 4
+PAGE_SIZE = ROWS * COLUMNS
+MODES = ("raw", "file", "column", "stripe")
+STAGES = ("t", "swr", "bpr")
+
+
+def subtract_median(panels, mode):
+    """Pool finite time blocks, never medians of individual file medians."""
+    if mode == "raw":
+        return panels
+    size = {"file": 1, "column": ROWS, "stripe": len(panels)}[mode]
+    result = []
+    for start in range(0, len(panels), size):
+        group = panels[start:start + size]
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="All-NaN slice encountered", category=RuntimeWarning)
+            center = np.nanmedian(np.concatenate([v for _, v in group]), axis=0)
+        result.extend((stat, v - center) for stat, v in group)
+    return result
+
+
+def stage_panels(directory, stage, freq, base):
+    if stage == "t":
+        return base
+    if stage not in STAGES:
+        raise ValueError("未知处理阶段")
+    result = []
+    for stat, original in base:
+        serial = stat["nfile"]
+        doc = record(directory, serial)
+        info = doc["stages"][stage]
+        path = inside(directory, Path("records") / serial / (stage + ".npz"))
+        if hashlib.sha256(path.read_bytes()).hexdigest() != info["display"]["sha256"]:
+            raise ValueError(f"{serial} {stage} 显示数组校验失败")
+        with np.load(path, allow_pickle=False) as arrays:
+            values = arrays["values"]
+            if (values.shape != original.shape or not np.array_equal(freq, arrays["freq"])
+                    or np.isinf(values).any()):
+                raise ValueError(f"{serial} {stage} 网格不一致")
+        result.append((stat, values))
+    return result
+
+
+def profile_png(directory):
+    """An optional stripe-specific comparison, supplied by the snapshot author."""
+    path = inside(directory, "profiles.png")
+    with Image.open(path) as image:
+        if image.format != "PNG" or image.width * image.height > 8_000_000:
+            raise ValueError("曲线图必须为不超过 800 万像素的 PNG")
+        output = io.BytesIO()
+        image.convert("RGB").save(output, format="PNG")
+    return base64.b64encode(output.getvalue()).decode("ascii")
+
+
 class Quicklook:
     def __init__(self, root):
         self.pages = []
         self.dirs = []
+        self.stripes = []
         if root is None:
             return
         root = root.resolve(strict=True)
@@ -55,36 +111,71 @@ class Quicklook:
             files = row["files"]
             if not files or files != sorted(set(files)) or not all(re.fullmatch(r"[0-9]{4}", n) for n in files):
                 raise ValueError("速览文件列表缺失、重复或顺序错误")
-            first = record(directory, files[0])["stats"]
+            first_doc = record(directory, files[0])
+            first = first_doc["stats"]
+            stages = ["t"]
+            for name in STAGES[1:]:
+                if name in first_doc.get("stages", {}) and all(
+                        name in record(directory, n).get("stages", {}) for n in files[1:]):
+                    stages.append(name)
             scan, window = first["scan"], first["window"]
             stripe = row.get("stripe", scan)
             if stripe.split("__")[0] != scan:
                 raise ValueError("速览清单与观测名不一致")
             key = hashlib.sha256(str(directory).encode()).hexdigest()[:24]
-            for start in range(0, len(files), 49):
+            for start in range(0, len(files), PAGE_SIZE):
+                self.stripes.append(files)
                 self.dirs.append(directory)
                 self.pages.append(dict(id=row.get("id"), scan=scan, window=window, stripe=stripe,
-                                       files=files[start:start+49], stamp=stamp, key=key))
+                                       files=files[start:start + PAGE_SIZE], key=key,
+                                       stamp=stamp or first_doc.get("checked", ""),
+                                       stages=stages, profiles=(directory / "profiles.png").is_file(),
+                                       total=len(files), start=start))
 
     def page(self, index):
         if not 0 <= index < len(self.pages):
             raise ValueError("速览页码超出范围")
         return self.pages[index], self.dirs[index]
 
-    def render(self, index):
-        # Import the shared diagnostic code only when a snapshot is requested.
-        import matplotlib as mpl
-        from quicklook import BLOCK, contrast_page, read_page, wf
+    def arrays(self, index, stage, mode):
+        from quicklook import contrast_page, read_page
 
         page, directory = self.page(index)
-        for serial in page["files"]:
-            stats = record(directory, serial)["stats"]
-            if (stats["scan"], stats["window"]) != (page["scan"], page["window"]):
+        if stage not in page["stages"] or mode not in MODES:
+            raise ValueError("不支持的阶段或中值模式")
+        # Keep the reference scale and the global median independent of page breaks.
+        serials = self.stripes[index]
+        for serial in serials:
+            stat = record(directory, serial)["stats"]
+            if (stat["scan"], stat["window"]) != (page["scan"], page["window"]):
                 raise ValueError("速览观测或窗口不匹配")
-        freq, panels = read_page(directory, page["files"])
-        if not np.all(np.diff(freq) > 0):
+        freq, base = read_page(directory, serials)
+        if not np.all(np.diff(freq) > 0) or not np.isfinite(freq).all():
             raise ValueError("速览需要递增的频率轴")
-        panels, bounds = contrast_page(panels)
+        if mode == "raw" and stage != "bpr":
+            ranges = [np.nanpercentile(np.concatenate([v[..., j].ravel() for _, v in base]),
+                                       [.5, 99.5]) for j in range(2)]
+            low, high = np.nanmin(ranges), np.nanmax(ranges)
+            if not np.isfinite([low, high]).all():
+                raise ValueError("没有有效的 T 数据")
+            bounds = (float(np.floor(low * 10) / 10), float(np.ceil(high * 10) / 10))
+            if bounds[0] == bounds[1]:
+                bounds = (bounds[0] - .1, bounds[1] + .1)
+        else:
+            bounds = contrast_page(base)[1]
+        selection = slice(page["start"], page["start"] + len(page["files"]))
+        if mode != "stripe":
+            base = base[selection]
+        grids = stage_panels(directory, stage, freq, base)
+        panels = subtract_median(grids, mode)
+        return freq, (panels[selection] if mode == "stripe" else panels), bounds
+
+    def render(self, index, stage="t", mode=None):
+        import matplotlib as mpl
+        from quicklook import BLOCK, wf
+
+        mode = mode or ("raw" if stage == "bpr" else "column")
+        freq, panels, bounds = self.arrays(index, stage, mode)
         colors = mpl.colormaps["viridis"].resampled(64)(range(64), bytes=True)[:, :3]
         palette = colors.tobytes() + bytes((217, 223, 227))
         files = []
@@ -92,7 +183,7 @@ class Quicklook:
             files.append(dict(serial=stat["nfile"], nt=stat["shape"][0],
                               pct=[round(100*m/stat["samples_per_pol"], 2) for m in stat["masked"]],
                               images=[encode(values[..., j], bounds, palette) for j in range(2)]))
-        return dict(files=files, bounds=bounds, edges=wf.block_edges(freq, BLOCK[1]).tolist(),
+        return dict(files=files, bounds=bounds, stage=stage, mode=mode, rows=ROWS, edges=wf.block_edges(freq, BLOCK[1]).tolist(),
                     block=BLOCK, colors=colors.tolist(), nt=max(f["nt"] for f in files))
 
     def target(self, state, index, serial, row, col):

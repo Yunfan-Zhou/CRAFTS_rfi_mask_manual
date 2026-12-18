@@ -39,7 +39,22 @@ python crafts_tod_native_web.py --input-dir "$STRIPE" --mask-dir "$MANUAL" \
   --quicklook-root "$SNAPSHOT" --address 127.0.0.1 --port 8997
 ```
 
-Open **条带速览** to compare up to 49 files per page. Use ↑/↓ for pages, ←/→ for XX/YY, and F for browser-local bookmarks. Click to enlarge. Double-click a block to inspect the corresponding T samples. Esc returns to the previous view. The snapshot stays unchanged when you edit a mask. See the [Chinese guide](docs/USER_GUIDE_CN.md#stripe-quicklook) for multiple stripes, external automatic masks and save behavior.
+Open **条带速览** to compare up to 28 files per page (four columns of seven files). Use ↑/↓ for pages, ←/→ for XX/YY, and F for browser-local bookmarks. Click to enlarge. Double-click a block to inspect the corresponding T samples. Esc returns to the previous view. The snapshot stays unchanged when you edit a mask. See the [Chinese guide](docs/USER_GUIDE_CN.md#stripe-quicklook) for multiple stripes, external automatic masks and save behavior.
+
+### Four-column review (UI 1.24.0, server 1.13.0)
+
+Existing T-only snapshots work without regeneration. To compare processed spectra,
+append `--stages swr bpr` to the snapshot generation command and choose a fresh
+output directory. Supply paired Kelvin FITS files alongside each calibrated T file.
+All stages use the same first-pass RFI masks. No quality ratings enter the selection.
+
+Use Q/W/E for T/SWR/BPR and 0/1/2/3 for no additional subtraction, per-file,
+per-column or full-stripe time medians. T and SWR default to per-column, BPR to
+no subtraction. The full-stripe median spans all pages in the snapshot.
+
+Run `python quicklook_export.py "$SNAPSHOT" review.html` to share one stripe as a
+self-contained HTML file. Optional `--focus NFILE RECORD MHZ` arguments add
+location shortcuts. The guide covers scales and optional comparison plots.
 
 ## Run
 

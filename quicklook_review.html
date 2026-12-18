@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>四列 RFI 三阶段对照</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;display:flex;flex-direction:column;height:100dvh;background:#dce6ec;color:#edf7fa;font:14px system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,footer{background:#102a3b}
+header{padding:9px 15px 10px;display:grid;gap:8px}
+.row,nav,button,footer{display:flex;align-items:center}
+.row{gap:10px 15px;flex-wrap:wrap}
+strong{font-size:16px;letter-spacing:.02em}
+nav{border:1px solid #496475;border-radius:6px;overflow:hidden}
+button{font:inherit;font-weight:560;cursor:pointer;gap:6px;justify-content:center;background:#1b384c;color:inherit;border:none;min-height:30px;padding:4px 11px;white-space:nowrap}
+button+button{border-left:1px solid #496475}
+button:disabled{opacity:.45;cursor:default}
+button:hover{background:#31556a}
+button[aria-pressed=true]{background:#91e1d3;color:#07373c}
+button:focus-visible{outline:2px solid #ffb632;outline-offset:-3px}
+kbd{font:12px system-ui;opacity:.92;border:1px solid #8bafbe77;padding:0 4px;border-radius:3px}
+button[aria-pressed=true] kbd{border-color:#15565860}
+#size{margin-left:auto}
+#size button,#jump button{font-size:13px}
+#jump button{color:#c9efe9}
+.hint,.label{color:#b9d1de;font-size:12px}
+#mode{flex:1;align-items:stretch}
+#mode button{flex:1;display:grid;grid-template-columns:auto 1fr;gap:3px 7px;text-align:left;justify-content:start;min-width:0;padding:5px 11px}
+#mode small{grid-column:1/-1;font-size:12px;font-weight:400;color:#c5dae5;line-height:1.4;white-space:normal}
+#mode button[aria-pressed=true] small{color:#12464b}
+#rule{line-height:1.65;font-size:12px;color:#c5dae5}
+main{flex:1;min-height:0;position:relative;overflow:auto;overscroll-behavior:contain}
+#picture{position:relative;overflow:hidden;margin:auto;background:white;cursor:zoom-in}
+#picture img{position:absolute;inset:0;display:block;width:100%;height:100%;user-select:none}
+#picture.large{cursor:zoom-out}
+footer{font-size:13px;min-height:34px;gap:5px 16px;justify-content:space-between;flex-wrap:wrap;padding:7px 15px;background:#122f42;color:#d1e3eb}
+#where{color:#a9ede2;font-weight:550}
+dialog{border:none;border-radius:8px;max-width:97vw;background:white;padding:0;box-shadow:0 4px 20px #001d2a38}
+dialog::backdrop{background:#051d2ac9}
+dialog img{display:block;max-height:calc(94dvh - 82px);max-width:96vw;width:auto;height:auto;margin:auto}
+dialog form{background:#102a3b;color:white;padding:7px 14px;display:flex;align-items:center;gap:12px;font-size:13px}
+dialog form button{margin-left:auto;border-radius:4px}
+dialog p{font-size:12px;color:#244253;padding:6px 12px;margin:0;text-align:center;background:#eef5f6}
+#state{position:fixed;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%);color:white;background:#102a3b;padding:10px 20px;border-radius:8px}
+[hidden]{display:none!important}
+@media(max-width:1120px){.hint,#rule{display:none}}
+@media(max-width:920px){.row{gap:6px 8px}header,footer{padding:6px 8px;gap:5px}.label{display:none}button,#mode button{font-size:13px;padding:4px 7px}#mode small{font-size:11px}strong{font-size:14px}}
+@media(max-width:710px){#mode{display:grid;grid-template-columns:1fr 1fr}#mode button:nth-child(n+3){border-top:1px solid #496475}#mode button:nth-child(3){border-left:none}footer{font-size:11px}#size{margin-left:0}}
+</style>
+</head>
+<body>
+<header>
+<div class="row">
+<strong id="title">RFI 对照</strong>
+<nav id="pages" aria-label="文件分页"><button>↑</button><button>↓</button></nav>
+<nav id="stage" aria-label="处理阶段">
+<button title="定标后"><kbd>Q</kbd>T</button>
+<button title="去驻波后"><kbd>W</kbd>SWR</button>
+<button title="去驻波并扣除带通后"><kbd>E</kbd>BPR</button>
+</nav>
+<nav id="pol" aria-label="偏振"><button>← XX</button><button>YY →</button></nav>
+<nav id="jump" aria-label="定位并放大"><button id="curves">曲线</button></nav>
+<span class="hint">点图放大　·　Esc 返回全图</span>
+<nav id="size" aria-label="图像大小"><button>全图</button><button>适宽</button><button>放大</button></nav>
+</div>
+<div class="row">
+<nav id="mode" aria-label="按偏振和频率块分别计算时间中值">
+<button><kbd>0</kbd>不减中值<small>保留当前阶段的温度，查亮斑和负值</small></button>
+<button><kbd>1</kbd>逐文件<small>各文件单独减中值，查局部弱干扰</small></button>
+<button><kbd>2</kbd>每列<small>同列最多 7 个文件共用中值，看跨文件变化</small></button>
+<button><kbd>3</kbd>整条带<small>跨页共用中值，看背景漂移</small></button>
+</nav>
+<div id="rule">仅用首轮自动 + 手动 RFI 掩膜<br>按偏振和频率块分别减时间中值<br>各阶段记住上次选择　·　空格轮换</div>
+</div>
+</header>
+<main><div id="picture"></div><span id="state" role="status">正在载入瀑布图…</span></main>
+<footer><span id="where" aria-live="off"></span><span id="range"></span></footer>
+<dialog id="profiles" aria-label="时间曲线对照">
+<form method="dialog"><b>时间曲线对照</b><button>关闭　Esc</button></form>
+<img alt="此条带的时间曲线">
+</dialog>
+<!-- SNAPSHOT -->
+<script>
+const get=id=>document.getElementById(id), view=document.querySelector('main'), picture=get('picture'), where=get('where'), state=get('state');
+const stages=['t','swr','bpr'],modes=['raw','file','column','stripe'],titles=['不减中值','逐文件中值','每列中值','整条带中值'],pols=['XX','YY'];
+const prefs=[2,2,0],cache=new Map(),nav=id=>[...get(id).querySelectorAll('button')];
+let page=0,axes=snapshot.pages[0],stage=0,pol=1,zoom=0,point=null,requested='';
+function button(id,n){nav(id).forEach((el,i)=>el.setAttribute('aria-pressed',i===n))}
+function size(){
+ const w=zoom===2?Math.max(view.clientWidth*1.65,2200):zoom===1?view.clientWidth:Math.min(view.clientWidth,view.clientHeight*1.25);
+ picture.style.width=w+'px';picture.style.height=(w*.8)+'px';
+ picture.style.marginTop=Math.max(0,(view.clientHeight-w*.8)/2)+'px';
+ picture.classList.toggle('large',zoom===2);button('size',zoom)
+}
+function position(x,y){view.scrollTo(x*picture.clientWidth-view.clientWidth/2,y*picture.clientHeight-view.clientHeight/2)}
+function scale(i,x=.5,y=.5){zoom=i;size();position(x,y);readout()}
+function flip(i){
+ if(!snapshot.pages[i])return;
+ page=i;axes=snapshot.pages[i];point=null;
+ get('title').textContent=snapshot.label+'　RFI 对照';
+ nav('pages')[0].disabled=i===0;nav('pages')[1].disabled=i+1===snapshot.pages.length;
+ get('pages').hidden=snapshot.pages.length===1;
+ nav('pages')[0].textContent='↑　'+(i+1)+' / '+snapshot.pages.length;
+ scale(0);show()
+}
+nav('pages').forEach((el,i)=>el.onclick=()=>flip(page+(i===0?-1:1)));
+function locate(file,record,mhz){
+ const match=e=>Number(e.n)===Number(file);
+ const i=snapshot.pages.findIndex(p=>p.layout.some(match));
+ if(i!==page)flip(i);
+ const [l,b,w,h]=axes.layout.find(match).rect;
+ const x=(mhz-axes.edges[0])/(axes.edges.at(-1)-axes.edges[0]);
+ scale(2,l+w*x,1-b-h+h*record/axes.nt);
+}
+function readout(){
+ const mode=prefs[stage];
+ let text=['保留当前阶段输出','每个文件单独计算','每列最多 7 个文件',snapshot.total+' 个文件共用中值'][mode];
+ if(point){
+  const r=picture.getBoundingClientRect(),x=(point[0]-r.left)/r.width,y=1-(point[1]-r.top)/r.height;
+  for(const f of axes.layout){
+   const [l,b,w,h]=f.rect;
+   if(x<l||x>=l+w||y<=b||y>b+h)continue;
+   const t=Math.floor((b+h-y)/h*axes.nt);
+   const freq=axes.edges[0]+(x-l)/w*(axes.edges.at(-1)-axes.edges[0]);
+   const k=axes.edges.findIndex(a=>a>freq),i=Math.floor(t/8)*8;
+   text='文件 '+f.n+'　·　'+(t>=f.records?'文件已结束':'Record '+i+'–'+Math.min(f.records-1,i+7)+'　·　'+axes.edges[k-1].toFixed(3)+'–'+axes.edges[k].toFixed(3)+' MHz');
+   break;
+  }
+ }
+ where.textContent=stages[stage].toUpperCase()+'　·　'+pols[pol]+'　·　'+titles[mode]+'　·　'+text;
+}
+function imageFor(key){
+ if(cache.has(key))return cache.get(key);
+ const im=new Image();im.draggable=false;
+ im.src=embedded[key];
+ if(cache.size>=6)cache.delete(cache.keys().next().value);
+ cache.set(key,im);return im
+}
+function show(){
+ const mode=prefs[stage],key=page+'-'+stages[stage]+'-'+modes[mode]+pol+'.png';
+ button('stage',stage);button('pol',pol);button('mode',mode);
+ get('range').textContent='色阶　'+axes.scales[stages[stage]+'-'+modes[mode]].map(v=>v.toFixed(2)).join(' 至 ')+' K　·　仅 RFI 掩膜';
+ readout();
+ if(requested===key)return;
+ requested=key;
+ const im=imageFor(key);im.alt=stages[stage].toUpperCase()+' · '+titles[mode]+' · '+pols[pol]+' 四列瀑布图';
+ const display=()=>{
+  if(requested!==key)return;
+  picture.replaceChildren(im);state.hidden=true;
+  imageFor(page+'-'+stages[stage]+'-'+modes[mode]+(1-pol)+'.png')
+ };
+ if(im.complete&&im.naturalWidth){display();return}
+ picture.replaceChildren();state.textContent='正在载入 '+im.alt+'…';state.hidden=false;
+ im.decode().then(display).catch(()=>{if(requested===key){state.textContent='图像加载失败，请检查 '+key;requested='';cache.delete(key)}})
+}
+nav('stage').forEach((el,i)=>{
+ el.disabled=!snapshot.stages.includes(stages[i]);
+ el.onclick=()=>{stage=i;show()}
+});
+nav('mode').forEach((el,i)=>el.onclick=()=>{prefs[stage]=i;show()});
+nav('pol').forEach((el,i)=>el.onclick=()=>{pol=i;show()});
+nav('size').forEach((el,i)=>el.onclick=()=>scale(i,.5,i===1?0:.5));
+const profiles=get('profiles'),curves=get('curves');
+curves.hidden=!snapshot.profiles;
+get('jump').hidden=!snapshot.profiles&&!snapshot.focus.length;
+for(const point of snapshot.focus){
+ const el=document.createElement('button');
+ el.textContent=point[0];el.title='Record '+point[1]+' · '+point[2]+' MHz';
+ el.onclick=()=>locate(...point);curves.before(el)
+}
+curves.onclick=()=>{
+ profiles.querySelector('img').src=embedded['profiles.png'];profiles.showModal()
+};
+profiles.onclick=e=>{if(e.target===profiles)profiles.close()};
+picture.onclick=e=>{
+ const r=picture.getBoundingClientRect();scale(zoom===2?0:2,(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height)
+};
+picture.onpointermove=e=>{point=[e.clientX,e.clientY];readout()};picture.onpointerleave=()=>{point=null;readout()};
+view.onscroll=readout;
+addEventListener('keydown',e=>{
+ if(profiles.open||e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return;
+ const k=e.key.toLowerCase();
+ let id,n;
+ if(['q','w','e'].includes(k)){id='stage';n='qwe'.indexOf(k)}
+ else if(/^[0-3]$/.test(k)||k===' '){id='mode';n=k===' '?(prefs[stage]+1)%4:Number(k)}
+ else if(k==='arrowleft'||k==='arrowright'){id='pol';n=k==='arrowleft'?0:1}
+ else if(k==='arrowup'||k==='arrowdown'){id='pages';n=k==='arrowup'?0:1}
+ else if(k==='escape'){id='size';n=0}
+ else return;
+ e.preventDefault();if(!e.repeat)nav(id)[n].click()
+});
+new ResizeObserver(size).observe(view);
+flip(0);
+</script>
+</body></html>

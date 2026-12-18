@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 import hashlib
 import json
 import sys
@@ -69,9 +70,18 @@ def accumulate(total, count, data, bad):
     count += valid
 
 
-def average(group, manual, auto, inspect=None):
+STAGE_SUFFIX = {"t": "", "swr": "_swr", "bpr": "_swr_bpr"}
+
+
+def stage_path(path, stage):
+    return path.with_name(path.stem + STAGE_SUFFIX[stage] + path.suffix)
+
+
+def average(group, manual, auto, inspect=None, *, stage="t"):
     """Stream one beam at a time. Optional read-only observer sees each native beam."""
     paths = list(checked_inputs(group, manual, auto))
+    if stage != "t":
+        paths.extend(stage_path(item.path, stage) for item in group.files)
     before = [(p.stat().st_size, p.stat().st_mtime_ns) for p in paths]
     freq, time, shape = tod.validate_group(group, allow_short_tail=True)
     total = np.zeros(shape, dtype=np.float64)
@@ -92,7 +102,16 @@ def average(group, manual, auto, inspect=None):
         del layers, layer
         samples += len(t) * len(f)
         masked += [np.count_nonzero(bad[..., p]) for p in range(2)]
-        with fits.open(item.path, memmap=True) as hd:
+        # Always use the T masks above. Never consume stage ratings or fit masks.
+        source = stage_path(item.path, stage)
+        if stage != "t":
+            other_f, other_t, other_shape, (_, _, hdu) = tod._read_axes(source)
+            if (other_shape != dims or not np.array_equal(other_f, f)
+                    or not np.array_equal(other_t, t)):
+                raise ValueError(f"Stage grid differs from T: {source}")
+        with fits.open(source, memmap=True) as hd:
+            if stage != "t" and hd[hdu].header.get("BUNIT", "").strip().lower() != "k":
+                raise ValueError(f"Expected calibrated Kelvin data: {source}")
             data = hd[hdu].data
             if inspect is not None:
                 inspect(item.beam, f, data, bad)
@@ -103,6 +122,8 @@ def average(group, manual, auto, inspect=None):
         sources.append(dict(beam=item.beam, records=len(t), T=identity(item.path),
                             manual=identity(mp), review_sha256=info["source_json_sha256"],
                             **{name: identity(Path(p)) for name, p in files.items()}))
+        if stage != "t":
+            sources[-1]["stage"] = identity(source)
         del bad
         print(group.serial, item.beam, flush=True)
     if before != [(p.stat().st_size, p.stat().st_mtime_ns) for p in paths]:
@@ -115,7 +136,7 @@ def average(group, manual, auto, inspect=None):
     return freq, total, count, stats, sources
 
 
-def extract(group, manual, auto, out, inspect=None):
+def extract(group, manual, auto, out, inspect=None, *, stages=()):
     freq, mean, count, stats, sources = average(group, manual, auto, inspect)
     if inspect is not None:
         inspect("Mean", freq, mean, count == 0)
@@ -125,6 +146,20 @@ def extract(group, manual, auto, out, inspect=None):
                   stats=stats, sources=sources, display=identity(out / "display.npz"),
                   python=sys.version, numpy=np.__version__, astropy=astropy.__version__,
                   command=sys.argv, module=identity(Path(__file__)))
+    record["checked"] = date.today().isoformat()
+    del mean, count
+    for stage in stages:
+        # Process one stage at a time so peak memory stays near one native grid.
+        axis, mean, count, other, inputs = average(group, manual, auto, stage=stage)
+        products = [entry.pop("stage") for entry in inputs[1:]]
+        if (not np.array_equal(axis, freq) or sources != inputs or
+                any(other[k] != stats[k] for k in stats if k != "coverage")):
+            raise ValueError(f"T inputs or RFI masks changed in {group.serial}")
+        target = out / f"{stage}.npz"
+        np.savez(target, freq=axis, values=wf.block_mean(mean, *BLOCK).astype("f4"))
+        record.setdefault("stages", {})[stage] = dict(
+            display=identity(target), sources=products, coverage=other["coverage"])
+        del mean, count
     (out / "record.json").write_text(json.dumps(record, indent=2) + "\n")
 
 
@@ -185,17 +220,26 @@ def main():
     parser.add_argument("--one-channel", type=Path)
     parser.add_argument("--sat1380", type=Path)
     parser.add_argument("--nfile", nargs="+", help="optional four-digit serials")
+    parser.add_argument("--stages", nargs="+", choices=("swr", "bpr"), default=[],
+                        help="Also read matching *_T_swr or *_T_swr_bpr FITS with the T RFI masks")
     args = parser.parse_args()
+    if len(set(args.stages)) != len(args.stages):
+        parser.error("Duplicate stage")
     auto = tod.AutoMaskDirectories(args.one_channel, args.sat1380)
     selected = [g for g in groups(args.stripe) if not args.nfile or g.serial in args.nfile]
     if not selected or (args.nfile and len(selected) != len(args.nfile)):
         parser.error("Missing or duplicate nfile")
     for g in selected:
+        for stage in args.stages:
+            for item in g.files:
+                source = stage_path(item.path, stage)
+                if not source.is_file():
+                    raise FileNotFoundError(source)
         for path in checked_inputs(g, args.manual, auto):
             if not path.is_file():
                 raise FileNotFoundError(path)
     for g in selected:
-        extract(g, args.manual, auto, args.output / "records" / g.serial)
+        extract(g, args.manual, auto, args.output / "records" / g.serial, stages=args.stages)
 
 
 if __name__ == "__main__":
